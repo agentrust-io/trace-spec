@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentrust.io/schema/task-contract-experimental-v1.json",
+  "title": "Task contract (experimental-v1)",
+  "description": "What a requester asked an agent run to do, signed by the requester. See docs/rfcs/task-contract.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "requester",
+    "task",
+    "edge_keys",
+    "tier",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "const": "agentrust-task-contract/experimental-v1"
+    },
+    "requester": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "key"
+      ],
+      "properties": {
+        "id": {
+          "description": "Who asked, as the requester's credential names them.",
+          "type": "string",
+          "pattern": "^[\\x21-\\x7e]{1,256}$"
+        },
+        "key": {
+          "$ref": "#/$defs/jwk"
+        }
+      }
+    },
+    "manifest": {
+      "$ref": "#/$defs/digest"
+    },
+    "intent_ref": {
+      "$ref": "#/$defs/digest"
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "statement_commitment"
+      ],
+      "properties": {
+        "statement_commitment": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        },
+        "models": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    "plan": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool"
+        ],
+        "properties": {
+          "tool": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "max_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_calls_per_tool_per_min": {
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "patternProperties": {
+            "^": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "heartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "every_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "every_blocks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "missed_after": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "edge_keys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wrapper"
+      ],
+      "properties": {
+        "wrapper": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        },
+        "model-gateway": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        },
+        "cmcp": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        },
+        "egress-proxy": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        },
+        "sandbox": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        },
+        "ca2a": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/jwk"
+          }
+        }
+      }
+    },
+    "tier": {
+      "enum": [
+        "quick",
+        "confined"
+      ]
+    },
+    "sig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alg",
+        "kid",
+        "value"
+      ],
+      "properties": {
+        "alg": {
+          "const": "Ed25519"
+        },
+        "kid": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "identifier": {
+      "description": "A name or id: a bounded token with no spaces, as in behavior-trace blocks.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:/@+-]{1,256}$"
+    },
+    "jwk": {
+      "description": "An Ed25519 public key (RFC 8037). A private member is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kty",
+        "crv",
+        "x"
+      ],
+      "properties": {
+        "kty": {
+          "const": "OKP"
+        },
+        "crv": {
+          "const": "Ed25519"
+        },
+        "x": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      }
+    }
+  }
+}

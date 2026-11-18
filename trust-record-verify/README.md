@@ -75,6 +75,18 @@ It implements the same rules as `agentrust_trace.behavior`. Section 6 of the RFC
 how the two are held to each other: the vectors in
 [`examples/behavior-trace/`](../examples/behavior-trace/) and a randomized comparison.
 
+## Task contracts (experimental)
+
+`verifyContractedRun(blocks, contract)` checks a run against the task contract it was
+started under, as [`docs/rfcs/task-contract.md`](../docs/rfcs/task-contract.md) describes:
+the requester's signature, the edge keys the contract pins, and that the run's `run_start`
+names the contract (and its manifest, if the contract names one). Pass
+`{ trustedRequesters }` to require a known requester key. `verifyContract(contract)` checks
+the contract alone. A bad contract or run only ever becomes codes.
+
+It implements the same rules as `agentrust_trace.contract`, held to it by the vectors in
+[`examples/task-contract/`](../examples/task-contract/).
+
 ## What it does not do
 
 - No chain walk. The `delegation` block is normative in v0.2 and what a verifier does with a

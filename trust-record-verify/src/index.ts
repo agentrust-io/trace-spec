@@ -22,6 +22,19 @@ export {
   type VerifyRunOptions,
 } from "./behavior.js";
 export {
+  CONTRACT_BINDING_CODES,
+  CONTRACT_CODES,
+  contractDigest,
+  verifyContract,
+  verifyContractedRun,
+  type ContractCode,
+  type ContractedRunCode,
+  type ContractedRunResult,
+  type ContractResult,
+  type VerifyContractedRunOptions,
+  type VerifyContractOptions,
+} from "./contract.js";
+export {
   checkCitations,
   SURFACES,
   type CitationCause,

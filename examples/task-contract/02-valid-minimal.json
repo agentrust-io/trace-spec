@@ -1,0 +1,80 @@
+{
+  "description": "required fields only, wrapper only",
+  "contract": {
+    "v": "agentrust-task-contract/experimental-v1",
+    "requester": {
+      "id": "workload:ci-runner",
+      "key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+      }
+    },
+    "task": {
+      "statement_commitment": "sha256:6293376e02d47f03fb90904865d70bedc582f586bc59f9cd6f316f0747b50d18"
+    },
+    "edge_keys": {
+      "wrapper": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+        }
+      ]
+    },
+    "tier": "quick",
+    "sig": {
+      "alg": "Ed25519",
+      "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
+      "value": "OLMaaGgtgwkv_x94wpLMRPfZ1WwH0NuDWPlXUBZNlTqea5VUEdga2AJ08nEdsEFkXgDvWEr8VtJ-JfgBhH60CQ"
+    }
+  },
+  "blocks": [
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "edge": "wrapper",
+      "seq": 0,
+      "prev": null,
+      "parents": [],
+      "kind": "run_start",
+      "t": {
+        "observed_at": 1794700000000,
+        "duration_ms": 5
+      },
+      "body": {
+        "contract": "sha256:e04d2a79614d8c4d025a050724c52c432c194736662129077c435cd2d2202b57"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "WWjyfuaBYYnCcl8jOCLRhuRX_TW26aJss4nnn3iTNnoIVQ0tCwPb8_WIAItNvpw8TS3AwAUxGKTiOM0c-ir6Cw"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:3e4ab9cb8ca5296cf0c23d6d5a8c2c0945e9e6255c1e09b7d2d7e6b85100949c",
+      "edge": "wrapper",
+      "seq": 1,
+      "prev": "sha256:3e4ab9cb8ca5296cf0c23d6d5a8c2c0945e9e6255c1e09b7d2d7e6b85100949c",
+      "parents": [],
+      "kind": "run_end",
+      "t": {
+        "observed_at": 1794700001000,
+        "duration_ms": 5
+      },
+      "body": {
+        "outcome": "completed"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "LE35DVK3_fhUfX_AaNT3l2pzy8dlVfe8e7fPOuKu5p5OK0b4LCHubyQvfUzxqdTsxSW-P6BmxGSc_4yzmpF0AA"
+      }
+    }
+  ],
+  "trusted_requesters": null,
+  "expected": {
+    "classification": "verified",
+    "codes": []
+  }
+}

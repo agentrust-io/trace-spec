@@ -171,8 +171,15 @@ def behavior_trace() -> list[Vector]:
                  lambda e: e["classification"], lambda e: list(e["codes"]))
 
 
+def task_contract() -> list[Vector]:
+    """One boundary per code; `tests/test_task_contract.py` runs every vector."""
+    return _load("task-contract",
+                 lambda e: e["classification"], lambda e: list(e["codes"]))
+
+
 SETS = {
     "behavior-trace": (behavior_trace, None),
+    "task-contract": (task_contract, None),
     "build-provenance-depth": (build_provenance_depth, _depth_boundary),
     "reproducibility-claim": (reproducibility_claim, None),
     "platform-measurement-appraisal": (platform_measurement_appraisal, None),

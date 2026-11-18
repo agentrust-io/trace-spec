@@ -1,0 +1,190 @@
+{
+  "description": "the contract pins another key for cmcp",
+  "contract": {
+    "v": "agentrust-task-contract/experimental-v1",
+    "requester": {
+      "id": "spiffe://example.org/user/alice",
+      "key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+      }
+    },
+    "manifest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "intent_ref": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "task": {
+      "statement_commitment": "sha256:6293376e02d47f03fb90904865d70bedc582f586bc59f9cd6f316f0747b50d18"
+    },
+    "scope": {
+      "tools": [
+        "search",
+        "book"
+      ],
+      "models": [
+        "example-model-1"
+      ]
+    },
+    "plan": [
+      {
+        "tool": "search"
+      },
+      {
+        "tool": "book"
+      }
+    ],
+    "limits": {
+      "max_steps": 200,
+      "max_seconds": 1800,
+      "max_input_tokens": 100000,
+      "max_output_tokens": 20000
+    },
+    "baseline": {
+      "max_calls_per_tool_per_min": {
+        "search": 20
+      }
+    },
+    "heartbeat": {
+      "every_seconds": 10,
+      "every_blocks": 10,
+      "missed_after": 3
+    },
+    "edge_keys": {
+      "wrapper": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+        }
+      ],
+      "model-gateway": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E"
+        }
+      ],
+      "cmcp": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg"
+        }
+      ]
+    },
+    "tier": "quick",
+    "sig": {
+      "alg": "Ed25519",
+      "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
+      "value": "VwmtxnUHOzw5DMhpPVFdh_g3iEgZHR12RIn8AdnwgWwqTuVypn7sggbFTScRIa9e9UZEmVf-zEXCCdnveqpsAQ"
+    }
+  },
+  "blocks": [
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "edge": "wrapper",
+      "seq": 0,
+      "prev": null,
+      "parents": [],
+      "kind": "run_start",
+      "t": {
+        "observed_at": 1794700000000,
+        "duration_ms": 5
+      },
+      "body": {
+        "contract": "sha256:985d73399fd18abc3085185aa45138eb29c0acf532cc38f439f7b8d2106a789f",
+        "manifest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "S7Q7PbgHodemRmw72HCm8mD-NE95kCv_WhayobiYszjN16nNt_XyyEoE08HN95OyFWu9rbLaMnuhG1xYZFpmCg"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "edge": "model-gateway",
+      "seq": 0,
+      "prev": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "parents": [
+        "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712"
+      ],
+      "kind": "model_call",
+      "t": {
+        "observed_at": 1794700001000,
+        "duration_ms": 5
+      },
+      "body": {
+        "model": "example-model-1",
+        "request": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "response": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000002",
+        "requested_tools": [
+          {
+            "tool": "search",
+            "args": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        ]
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "nRIE2VmKdMjL1JD7tbV7fXVgXxmv0GKnMFWRUJMTf9Q",
+        "value": "pfULsb1FXyrqjFVTlJoKTrdxuDPikNh7tWEzxaH-T7s5xT9acDu6o4te69wHlqiHORjt7WY0QDToMtZa_XHqDQ"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "edge": "cmcp",
+      "seq": 0,
+      "prev": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "parents": [
+        "sha256:101166bc5aeb2b3cd1536cd9e5ed3c8ab80d81a518a76d662280bf65e31d7d78"
+      ],
+      "kind": "tool_call",
+      "t": {
+        "observed_at": 1794700002000,
+        "duration_ms": 5
+      },
+      "body": {
+        "tool": "search",
+        "args": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000003",
+        "decision": "allow"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
+        "value": "Da9lFx2xetLDzT2VqOMld5lkH6EY5ISPpJpDakCnJHtMjwKE_88qmpwpe-ZUmyLpCocjOWG6ibKn_dMq-4SVDg"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "edge": "wrapper",
+      "seq": 1,
+      "prev": "sha256:e6f153a2082ab43f17119b4161ee0d719838f569874d63cbb1c6d234b6ceb712",
+      "parents": [
+        "sha256:8cbfe100274e6034af33306cdef4ae6cc55cf4a984d4c83cdac2833c1f8e26b8"
+      ],
+      "kind": "run_end",
+      "t": {
+        "observed_at": 1794700003000,
+        "duration_ms": 5
+      },
+      "body": {
+        "outcome": "completed"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "CU918pEzG5ldsjjCThZsZjQzneFu3JyS7oITzhRYNjUfp94D1Jk8g4zJIa9_ep6H7k6HJVZH7OZgi1e1bDyIDQ"
+      }
+    }
+  ],
+  "trusted_requesters": null,
+  "expected": {
+    "classification": "rejected",
+    "codes": [
+      "key_not_pinned"
+    ]
+  }
+}

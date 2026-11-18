@@ -1,0 +1,89 @@
+{
+  "description": "no blocks at all",
+  "contract": {
+    "v": "agentrust-task-contract/experimental-v1",
+    "requester": {
+      "id": "spiffe://example.org/user/alice",
+      "key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+      }
+    },
+    "manifest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "intent_ref": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "task": {
+      "statement_commitment": "sha256:6293376e02d47f03fb90904865d70bedc582f586bc59f9cd6f316f0747b50d18"
+    },
+    "scope": {
+      "tools": [
+        "search",
+        "book"
+      ],
+      "models": [
+        "example-model-1"
+      ]
+    },
+    "plan": [
+      {
+        "tool": "search"
+      },
+      {
+        "tool": "book"
+      }
+    ],
+    "limits": {
+      "max_steps": 200,
+      "max_seconds": 1800,
+      "max_input_tokens": 100000,
+      "max_output_tokens": 20000
+    },
+    "baseline": {
+      "max_calls_per_tool_per_min": {
+        "search": 20
+      }
+    },
+    "heartbeat": {
+      "every_seconds": 10,
+      "every_blocks": 10,
+      "missed_after": 3
+    },
+    "edge_keys": {
+      "wrapper": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+        }
+      ],
+      "model-gateway": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E"
+        }
+      ],
+      "cmcp": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+        }
+      ]
+    },
+    "tier": "quick",
+    "sig": {
+      "alg": "Ed25519",
+      "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
+      "value": "B2EPAUpC9HgAUu4sX-uddGbx74Gu_r3MpSE4NCzJqts2EMAgU2p_GgFrYpDoti2P0ftE86NOdBVqQarTVY7wDA"
+    }
+  },
+  "blocks": [],
+  "trusted_requesters": null,
+  "expected": {
+    "classification": "rejected",
+    "codes": [
+      "run_start_invalid"
+    ]
+  }
+}

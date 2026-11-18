@@ -343,6 +343,7 @@ def test_verification_result_is_immutable() -> None:
         "trace-revocation.json",
         "trace-revocation-bundle.json",
         "behavior-trace-block-experimental-v1.json",
+        "task-contract-experimental-v1.json",
     ],
 )
 def test_packaged_revocation_schema_is_byte_identical_to_its_source(name: str) -> None:
