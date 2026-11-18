@@ -104,6 +104,12 @@ _JWK = key_to_jwk(_KEY)
 _RECORD_BYTES = json.dumps(
     {"eat_profile": "x", "subject": "spiffe://e.example/agent/a"}
 ).encode()
+# A run for open_edge. Its blocks path is never opened: the sweep passes a sink.
+_RUN = edge.RunContext(
+    run_id="sha256:" + "1" * 64, edge_key=_KEY, commitment_key=b"k" * 32,
+    blocks=pathlib.Path("/nonexistent/blocks.jsonl"),
+)
+_DISCARD: Callable[[Any], None] = lambda _block: None  # noqa: E731
 _AUTHORIZATION = {"iss": "https://a.example", "sub": "urn:agent:x", "iat": int(time.time())}
 
 #: name -> a call varying only the first positional argument.
@@ -115,6 +121,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "edge.read_jsonl": edge.read_jsonl,
     "edge.identifier": edge.identifier,
     "edge.load_run_file": edge.load_run_file,
+    "edge.open_edge": lambda v: edge.open_edge(v, "cmcp"),
     "contract.contract_digest": contract.contract_digest,
     "contract.sign_contract": lambda v: contract.sign_contract(v, _KEY),
     "contract.verify_contract": contract.verify_contract,
@@ -248,6 +255,10 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
     "edge.start_run": (
         lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None},
         ("contract", "manifest", "sink", "clock"),
+    ),
+    "edge.open_edge": (
+        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False},
+        ("edge", "sink", "clock"),
     ),
     "contract.sign_contract": (lambda: {"contract": {}, "key": _KEY}, ("key",)),
     "contract.verify_contract": (
@@ -387,6 +398,9 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
 #: Parameters swept by neither table, each with the reason. Empty is the goal; a
 #: reason that stops being true is what the coverage test is for.
 UNSWEPT_PARAMETERS: dict[str, str] = {
+    "edge.open_edge.timer":
+        "A flag read as true or false; a truthy junk value would start a heartbeat "
+        "thread per sweep value. Its two values are exercised by test_behavior_edge.py",
     "provenance.tool_catalog_hash.format":
         "Version inputs exercised by test_provenance_v2.test_no_unknown_version_fallback",
 }
@@ -518,6 +532,7 @@ KEYWORD_REACHES: dict[str, tuple[str, Any, str]] = {
     "behavior.sign_block": ("key", "a-string", "ValueError"),
     "behavior.verify_run": ("pinned_keys", "a-string", "ValueError"),
     "edge.start_run": ("contract", "a-string", "ValueError"),
+    "edge.open_edge": ("edge", "a-string", "ValueError"),
     "contract.sign_contract": ("key", "a-string", "ValueError"),
     "contract.verify_contract": ("trusted_requesters", "a-string", "ValueError"),
     "contract.verify_contracted_run": ("trusted_requesters", "a-string", "ValueError"),
@@ -750,6 +765,7 @@ REACHES: dict[str, tuple[Any, str]] = {
     "edge.read_jsonl": (None, "ValueError"),
     "edge.identifier": (None, "ValueError"),
     "edge.load_run_file": (None, "ValueError"),
+    "edge.open_edge": (None, "ValueError"),
     "contract.contract_digest": (float("nan"), "ValueError"),
     "contract.sign_contract": (None, "ValueError"),
     "contract.verify_contracted_run": (None, "ValueError"),

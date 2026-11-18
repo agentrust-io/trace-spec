@@ -7,6 +7,7 @@ import json
 import pathlib
 import re
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -294,8 +295,8 @@ def test_load_run_file(tmp_path: pathlib.Path) -> None:
         ({"commitment_key": _b64(b"short")}, "at least 32"),
         ({"blocks": ""}, "path"),
         ({"blocks": None}, "path"),
-        ({"blocks": ...}, "exactly"),
-        ({"extra": 1}, "exactly"),
+        ({"blocks": ...}, "must hold"),
+        ({"extra": 1}, "must hold"),
     ],
 )
 def test_load_run_file_refuses(
@@ -335,3 +336,226 @@ def test_a_sink_that_cannot_write_refuses_at_once(tmp_path: pathlib.Path) -> Non
         JsonlSink(7)  # type: ignore[arg-type]
     sink = JsonlSink(tmp_path / "new" / "blocks.jsonl")
     assert sink.path.exists() and sink.path.read_text() == ""
+
+
+# ── Live edges: heartbeats and shared tips ───────────────────────────────────
+
+
+def test_run_file_carries_heartbeat_and_tips(tmp_path: pathlib.Path) -> None:
+    path = _run_file(tmp_path, heartbeat={"every_seconds": 5, "every_blocks": 3},
+                     tips=str(tmp_path / "tips"))
+    run = edge.load_run_file(path)
+    assert (run.every_seconds, run.every_blocks, run.tips) == (5, 3, tmp_path / "tips")
+    plain = edge.load_run_file(_run_file(tmp_path))
+    assert (plain.every_seconds, plain.every_blocks, plain.tips) == (10, 10, None)
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"heartbeat": {"every_seconds": 0}}, "every_seconds"),
+        ({"heartbeat": {"every_blocks": True}}, "every_blocks"),
+        ({"heartbeat": {"every_blocks": 2**53}}, "every_blocks"),
+        ({"heartbeat": {"often": 1}}, "only every_seconds"),
+        ({"heartbeat": []}, "only every_seconds"),
+        ({"tips": ""}, "tips"),
+        ({"tips": 3}, "tips"),
+    ],
+)
+def test_run_file_refuses_bad_heartbeat_or_tips(
+    tmp_path: pathlib.Path, overrides: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        edge.load_run_file(_run_file(tmp_path, **overrides))
+
+
+D1, D2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+
+
+def test_tip_board_round_trip(tmp_path: pathlib.Path) -> None:
+    board = edge.TipBoard(tmp_path / "tips")
+    assert board.read() == {}
+    board.publish("cmcp", D1)
+    board.publish("cmcp", D2)
+    board.publish("wrapper", D1)
+    assert board.read() == {"cmcp": D2, "wrapper": D1}
+    assert sorted(p.name for p in (tmp_path / "tips").iterdir()) == ["cmcp", "wrapper"]
+
+
+def test_tip_board_ignores_what_is_not_a_tip(tmp_path: pathlib.Path) -> None:
+    board = edge.TipBoard(tmp_path)
+    (tmp_path / "cmcp").write_text("not a digest")
+    (tmp_path / "sandbox").write_bytes(b"\xff")
+    (tmp_path / "printer").write_text(D1)
+    (tmp_path / "wrapper").mkdir()
+    assert board.read() == {}
+
+
+@pytest.mark.parametrize("edge_name, tip", [("printer", D1), ("cmcp", "sha256:xyz"), ("cmcp", 3)])
+def test_tip_board_refuses_a_bad_publish(tmp_path: pathlib.Path, edge_name: str, tip: Any) -> None:
+    with pytest.raises(ValueError, match="publish takes"):
+        edge.TipBoard(tmp_path).publish(edge_name, tip)
+
+
+def test_tip_board_refuses_a_directory_it_cannot_make(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "file").write_text("")
+    with pytest.raises(ValueError, match="tips directory"):
+        edge.TipBoard(tmp_path / "file" / "tips")
+    with pytest.raises(ValueError, match="str or os.PathLike"):
+        edge.TipBoard(3)  # type: ignore[arg-type]
+
+
+def _live_run(tmp_path: pathlib.Path, **options: Any) -> tuple[Any, ...]:
+    keys = {e: Ed25519PrivateKey.generate() for e in ("wrapper", "cmcp", "model-gateway")}
+    blocks = Recorder()
+    board = edge.TipBoard(tmp_path / "tips")
+    wrapper = edge.LiveEdge(start_run(keys["wrapper"], sink=blocks), tips=board, timer=False)
+    live = {
+        e: edge.LiveEdge(EdgeChain(e, keys[e], run_id=wrapper.chain.run_id, sink=blocks),
+                         tips=board, **options)
+        for e in ("cmcp", "model-gateway")
+    }
+    return keys, blocks, board, wrapper, live
+
+
+def _verify(keys: dict[str, Any], blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    return behavior.verify_run(list(blocks), {e: [key_to_jwk(k)] for e, k in keys.items()})
+
+
+def test_a_heartbeat_follows_every_blocks_and_names_the_other_tips(tmp_path: pathlib.Path) -> None:
+    keys, blocks, board, wrapper, live = _live_run(tmp_path, every_blocks=2, timer=False)
+    model = live["model-gateway"].append("model_call", {"model": "m", "request": C, "response": C})
+    live["cmcp"].append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    assert [b["kind"] for b in blocks if b["edge"] == "cmcp"] == ["tool_call"]
+    live["cmcp"].append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    beat = blocks[-1]
+    assert beat["kind"] == "heartbeat" and beat["edge"] == "cmcp"
+    assert beat["body"]["peers"] == {
+        "wrapper": wrapper.chain.tip, "model-gateway": behavior.block_digest(model),
+    }
+    assert board.read()["cmcp"] == behavior.block_digest(beat)
+    wrapper.append("run_end", {"outcome": "completed"})
+    assert _verify(keys, blocks)["classification"] == "verified"
+
+
+def test_without_a_wrapper_tip_the_run_id_stands_in(tmp_path: pathlib.Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    chain = EdgeChain("cmcp", key, run_id=D1, sink=Recorder())
+    live = edge.LiveEdge(chain, tips=edge.TipBoard(tmp_path), timer=False)
+    assert live.peers() == {"wrapper": D1}
+    assert edge.LiveEdge(chain, timer=False).peers() == {"wrapper": D1}
+
+
+def test_heartbeats_do_not_count_toward_every_blocks(tmp_path: pathlib.Path) -> None:
+    _, blocks, _, _, live = _live_run(tmp_path, every_blocks=1, timer=False)
+    for _ in range(3):
+        live["cmcp"].append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    kinds = [b["kind"] for b in blocks if b["edge"] == "cmcp"]
+    assert kinds == ["tool_call", "heartbeat"] * 3
+
+
+def test_a_heartbeat_follows_every_seconds_of_quiet(tmp_path: pathlib.Path) -> None:
+    keys, blocks, _, wrapper, live = _live_run(tmp_path, every_seconds=1)
+    time.sleep(2.5)
+    for e in live.values():
+        e.close()
+    beats = {e: sum(1 for b in blocks if b["edge"] == e and b["kind"] == "heartbeat")
+             for e in live}
+    assert all(n >= 3 for n in beats.values()), beats  # two on time, one at close
+    wrapper.append("run_end", {"outcome": "completed"})
+    assert _verify(keys, blocks)["classification"] == "verified"
+
+
+def test_activity_postpones_the_timed_heartbeat(tmp_path: pathlib.Path) -> None:
+    _, blocks, _, _, live = _live_run(tmp_path, every_seconds=1, every_blocks=1000)
+    cmcp = live["cmcp"]
+    for _ in range(6):
+        cmcp.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+        time.sleep(0.3)
+    cmcp.close()
+    live["model-gateway"].close()
+    kinds = [b["kind"] for b in blocks if b["edge"] == "cmcp"]
+    assert kinds.count("heartbeat") == 1 and kinds[-1] == "heartbeat"  # only the closing one
+
+
+def test_close_stops_the_timer_and_nothing_follows_the_end(tmp_path: pathlib.Path) -> None:
+    _, blocks, _, wrapper, live = _live_run(tmp_path, every_seconds=1)
+    for e in live.values():
+        e.close()
+    count = len(blocks)
+    time.sleep(1.5)
+    assert len(blocks) == count  # no timer left running
+    wrapper.append("run_end", {"outcome": "completed"})
+    assert wrapper.beat() is None
+    wrapper.close()
+    assert blocks[-1]["kind"] == "run_end"
+
+
+def test_a_tip_that_cannot_be_shared_does_not_fail_the_block(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, blocks, board, _, live = _live_run(tmp_path, timer=False)
+    for f in board.directory.iterdir():
+        f.unlink()
+    board.directory.rmdir()
+    (tmp_path / "tips").write_text("now a file")
+    block = live["cmcp"].append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    assert blocks[-1] == block
+    assert "could not share the cmcp tip" in caplog.text
+
+
+def test_live_edges_are_safe_across_threads(tmp_path: pathlib.Path) -> None:
+    keys, blocks, _, wrapper, live = _live_run(tmp_path, every_seconds=1, every_blocks=7)
+
+    def work(e: Any) -> None:
+        for i in range(40):
+            e.append("tool_call", {"tool": "t", "args": f"hmac-sha256:{i:064x}",
+                                   "decision": "allow"})
+
+    threads = [threading.Thread(target=work, args=(live["cmcp"],)) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for e in live.values():
+        e.close()
+    wrapper.append("run_end", {"outcome": "completed"})
+    assert _verify(keys, blocks)["classification"] == "verified"
+
+
+def test_open_edge_writes_where_the_run_file_says(tmp_path: pathlib.Path) -> None:
+    run_file = _run_file(tmp_path, heartbeat={"every_seconds": 60, "every_blocks": 2},
+                         tips=str(tmp_path / "tips"))
+    run = edge.load_run_file(run_file)
+    live = edge.open_edge(run, "cmcp", timer=False)
+    live.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    live.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    written = read_jsonl(run.blocks)
+    assert [b["kind"] for b in written] == ["tool_call", "tool_call", "heartbeat"]
+    assert edge.TipBoard(run.tips).read() == {"cmcp": behavior.block_digest(written[-1])}
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"every_seconds": 0}, "every_seconds"),
+        ({"every_blocks": True}, "every_blocks"),
+        ({"tips": "a-dir"}, "TipBoard"),
+    ],
+)
+def test_live_edge_refuses_bad_settings(kwargs: dict[str, Any], message: str) -> None:
+    chain = EdgeChain("cmcp", Ed25519PrivateKey.generate(), run_id=D1)
+    with pytest.raises(ValueError, match=message):
+        edge.LiveEdge(chain, timer=False, **kwargs)
+    with pytest.raises(ValueError, match="EdgeChain"):
+        edge.LiveEdge("chain", timer=False)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="RunContext"):
+        edge.open_edge("run", "cmcp")  # type: ignore[arg-type]
+
+
+def test_a_heartbeat_appended_directly_does_not_count(tmp_path: pathlib.Path) -> None:
+    _, blocks, _, wrapper, live = _live_run(tmp_path, every_blocks=2, timer=False)
+    cmcp = live["cmcp"]
+    cmcp.append("heartbeat", {"peers": {"wrapper": wrapper.chain.tip}})
+    cmcp.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
+    assert [b["kind"] for b in blocks if b["edge"] == "cmcp"] == ["heartbeat", "tool_call"]

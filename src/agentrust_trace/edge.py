@@ -20,6 +20,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import pathlib
 import re
@@ -36,6 +37,8 @@ from agentrust_trace.behavior import EDGES, PROFILE, _jcs, _validator, block_dig
 
 Sink = Callable[[dict[str, Any]], None]
 
+logger = logging.getLogger(__name__)
+
 #: Bytes in a run's commitment key.
 COMMITMENT_KEY_BYTES = 32
 
@@ -43,6 +46,11 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9._:/@+-]{1,256}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 _RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
+_RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips"})
+_MAX_SAFE = 2**53 - 1
+#: Heartbeat defaults of the trust design; a task contract's ``heartbeat`` overrides them.
+HEARTBEAT_EVERY_SECONDS = 10
+HEARTBEAT_EVERY_BLOCKS = 10
 
 
 def identifier(value: str) -> tuple[str, bool]:
@@ -70,6 +78,10 @@ class RunContext:
     edge_key: Ed25519PrivateKey
     commitment_key: bytes
     blocks: pathlib.Path
+    every_seconds: int = HEARTBEAT_EVERY_SECONDS
+    every_blocks: int = HEARTBEAT_EVERY_BLOCKS
+    #: Where the run's edges share their tips, or None for none.
+    tips: pathlib.Path | None = None
 
 
 def load_run_file(path: str | os.PathLike[str]) -> RunContext:
@@ -78,7 +90,9 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
         {"run_id": "sha256:<64 hex>",
          "edge_key": "<unpadded base64url Ed25519 private key, 32 bytes>",
          "commitment_key": "<unpadded base64url, at least 32 bytes>",
-         "blocks": "<path the edge appends its blocks to>"}
+         "blocks": "<path the edge appends its blocks to>",
+         "heartbeat": {"every_seconds": 10, "every_blocks": 10},   (optional)
+         "tips": "<directory the run's edges share tips in>"}      (optional)
     """
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("path must be a str or os.PathLike")
@@ -90,8 +104,15 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
         raw = json.loads(text, object_pairs_hook=_unique, parse_constant=_finite)
     except RecursionError as exc:
         raise ValueError("run file is nested too deeply") from exc
-    if not isinstance(raw, dict) or set(raw) != _RUN_FILE_MEMBERS:
-        raise ValueError("run file must hold exactly run_id, edge_key, commitment_key and blocks")
+    if (
+        not isinstance(raw, dict)
+        or not _RUN_FILE_MEMBERS <= set(raw)
+        or not set(raw) <= _RUN_FILE_MEMBERS | _RUN_FILE_OPTIONAL
+    ):
+        raise ValueError(
+            "run file must hold run_id, edge_key, commitment_key and blocks,"
+            " and optionally heartbeat and tips"
+        )
     if not isinstance(raw["run_id"], str) or not _DIGEST.fullmatch(raw["run_id"]):
         raise ValueError("run_id must be sha256:<64 hex>")
     seed = _b64url(raw["edge_key"], "edge_key")
@@ -102,11 +123,24 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
         raise ValueError(f"commitment_key must be at least {COMMITMENT_KEY_BYTES} bytes")
     if not isinstance(raw["blocks"], str) or not raw["blocks"]:
         raise ValueError("blocks must be a path")
+    beat = raw.get("heartbeat", {})
+    if not isinstance(beat, dict) or not set(beat) <= {"every_seconds", "every_blocks"}:
+        raise ValueError("heartbeat must hold only every_seconds and every_blocks")
+    for member in ("every_seconds", "every_blocks"):
+        value = beat.get(member, 1)
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= _MAX_SAFE:
+            raise ValueError(f"heartbeat.{member} must be a whole number from 1 to 2^53 - 1")
+    tips = raw.get("tips")
+    if tips is not None and (not isinstance(tips, str) or not tips):
+        raise ValueError("tips must be a path")
     return RunContext(
         run_id=raw["run_id"],
         edge_key=Ed25519PrivateKey.from_private_bytes(seed),
         commitment_key=commitment_key,
         blocks=pathlib.Path(raw["blocks"]),
+        every_seconds=beat.get("every_seconds", HEARTBEAT_EVERY_SECONDS),
+        every_blocks=beat.get("every_blocks", HEARTBEAT_EVERY_BLOCKS),
+        tips=pathlib.Path(tips) if tips is not None else None,
     )
 
 
@@ -288,6 +322,188 @@ class JsonlSink:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
+
+
+class TipBoard:
+    """Where the edges of one run share their tips: one file per edge in a
+    directory, replaced atomically, so a heartbeat can name what the other edges
+    had written by then. A tip is published only after its block is on disk."""
+
+    def __init__(self, directory: str | os.PathLike[str]) -> None:
+        if not isinstance(directory, (str, os.PathLike)):
+            raise ValueError("directory must be a str or os.PathLike")
+        self.directory = pathlib.Path(directory)
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"cannot use tips directory {str(self.directory)!r}: {exc}") from exc
+
+    def publish(self, edge: str, tip: str) -> None:
+        if edge not in EDGES or not isinstance(tip, str) or not _DIGEST.fullmatch(tip):
+            raise ValueError("publish takes an edge name and a block digest")
+        target = self.directory / edge
+        temporary = self.directory / f".{edge}.{os.getpid()}.{threading.get_ident()}"
+        try:
+            temporary.write_text(tip, encoding="ascii")
+            os.replace(temporary, target)
+        except OSError as exc:
+            raise ValueError(f"cannot publish the {edge} tip: {exc}") from exc
+
+    def read(self) -> dict[str, str]:
+        """The tips published so far. A missing or unreadable tip is left out."""
+        tips = {}
+        for edge in EDGES:
+            try:
+                tip = (self.directory / edge).read_text(encoding="ascii")
+            except (OSError, UnicodeError):
+                continue
+            if _DIGEST.fullmatch(tip):
+                tips[edge] = tip
+        return tips
+
+
+class LiveEdge:
+    """An edge's chain while its run is live.
+
+    Writes a heartbeat after ``every_blocks`` blocks, and after ``every_seconds``
+    without one (on a background thread), naming the tips the run's other edges
+    have published. With no tip from the wrapper, its run_start (the run_id)
+    stands in. Publishes this edge's own tip after each block.
+
+    ``close`` stops the timer and writes a last heartbeat, so the record shows
+    the edge was alive until then.
+    """
+
+    def __init__(
+        self,
+        chain: EdgeChain,
+        *,
+        every_seconds: int = HEARTBEAT_EVERY_SECONDS,
+        every_blocks: int = HEARTBEAT_EVERY_BLOCKS,
+        tips: TipBoard | None = None,
+        timer: bool = True,
+    ) -> None:
+        if not isinstance(chain, EdgeChain):
+            raise ValueError("chain must be an EdgeChain")
+        for name, value in (("every_seconds", every_seconds), ("every_blocks", every_blocks)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if tips is not None and not isinstance(tips, TipBoard):
+            raise ValueError("tips must be a TipBoard or None")
+        self.chain = chain
+        self._every_seconds = every_seconds
+        self._every_blocks = every_blocks
+        self._tips = tips
+        self._lock = threading.RLock()
+        self._since_beat = 0
+        self._last = time.monotonic()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        if chain.tip is not None:
+            self._publish()
+        if timer:
+            self._thread = threading.Thread(
+                target=self._run, name=f"heartbeat-{chain.edge}", daemon=True
+            )
+            self._thread.start()
+
+    def append(
+        self,
+        kind: str,
+        body: Mapping[str, Any],
+        *,
+        parents: Iterable[str] = (),
+        provenance: Mapping[str, str] | None = None,
+        duration_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """As EdgeChain.append, then publish the tip and heartbeat if one is due."""
+        with self._lock:
+            block = self.chain.append(
+                kind, body, parents=parents, provenance=provenance, duration_ms=duration_ms
+            )
+            self._last = time.monotonic()
+            self._publish()
+            if kind != "heartbeat" and not self.chain.ended:
+                self._since_beat += 1
+                if self._since_beat >= self._every_blocks:
+                    self._beat()
+            return block
+
+    def beat(self) -> dict[str, Any] | None:
+        """Write a heartbeat now. None once the chain has ended."""
+        with self._lock:
+            return None if self.chain.ended else self._beat()
+
+    def peers(self) -> dict[str, str]:
+        """The other edges' tips, as a heartbeat would name them now."""
+        tips = self._tips.read() if self._tips is not None else {}
+        tips.pop(self.chain.edge, None)
+        if "wrapper" not in tips and self.chain.edge != "wrapper" and self.chain.run_id:
+            tips["wrapper"] = self.chain.run_id
+        return tips
+
+    def close(self) -> None:
+        """Stop the timer and write a last heartbeat, unless the chain has ended."""
+        self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join()
+        self.beat()
+
+    def _beat(self) -> dict[str, Any]:
+        block = self.chain.heartbeat(self.peers())
+        self._since_beat = 0
+        self._last = time.monotonic()
+        self._publish()
+        return block
+
+    def _publish(self) -> None:
+        # The block is already written. A tip only lets other edges name it in
+        # their heartbeats, so failing to share one is logged, not raised: the
+        # caller must not treat a recorded block as unrecorded.
+        if self._tips is not None and self.chain.tip is not None:
+            try:
+                self._tips.publish(self.chain.edge, self.chain.tip)
+            except ValueError:
+                logger.warning("could not share the %s tip", self.chain.edge, exc_info=True)
+
+    def _run(self) -> None:
+        while not self._stop.wait(
+            max(0.0, self._every_seconds - (time.monotonic() - self._last))
+        ):
+            with self._lock:
+                if self.chain.ended:
+                    return
+                if time.monotonic() - self._last >= self._every_seconds:
+                    self._beat()
+
+
+def open_edge(
+    run: RunContext,
+    edge: str,
+    *,
+    sink: Sink | None = None,
+    clock: Callable[[], int] | None = None,
+    timer: bool = True,
+) -> LiveEdge:
+    """The live chain of *edge* in the run the wrapper described in *run*: blocks
+    to ``run.blocks`` (or *sink*), heartbeats on its settings, tips shared in
+    ``run.tips``."""
+    if not isinstance(run, RunContext):
+        raise ValueError("run must be a RunContext")
+    chain = EdgeChain(
+        edge,
+        run.edge_key,
+        run_id=run.run_id,
+        sink=sink if sink is not None else JsonlSink(run.blocks),
+        clock=clock,
+    )
+    return LiveEdge(
+        chain,
+        every_seconds=run.every_seconds,
+        every_blocks=run.every_blocks,
+        tips=TipBoard(run.tips) if run.tips is not None else None,
+        timer=timer,
+    )
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
