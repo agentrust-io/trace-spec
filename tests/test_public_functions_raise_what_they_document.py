@@ -52,7 +52,7 @@ from typing import Any
 import pytest
 
 import agentrust_trace as at
-from agentrust_trace import (behavior, citation, content_marking, delegation, generate_key,
+from agentrust_trace import (behavior, citation, content_marking, delegation, edge, generate_key,
                              intent_bridge,
                              key_to_jwk, platform_measurement, provenance, revocation, sign,
                              successor_observation, validate)
@@ -71,6 +71,7 @@ JUNK: tuple[Any, ...] = (
 DOCUMENTED: dict[str, tuple[str, ...]] = {
     # Bad blocks inside a run are reported as codes; only a malformed argument raises.
     "behavior": ("ValueError",),
+    "edge": ("ValueError",),
     "citation": ("ValueError",),
     "delegation": ("DelegationError",),
     "platform_measurement": ("ValueError",),
@@ -106,6 +107,8 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "behavior.block_digest": behavior.block_digest,
     "behavior.sign_block": lambda v: behavior.sign_block(v, _KEY),
     "behavior.verify_run": lambda v: behavior.verify_run(v, {}),
+    "edge.start_run": edge.start_run,
+    "edge.read_jsonl": edge.read_jsonl,
     "citation.check_citations": lambda v: citation.check_citations(v, None),
     "delegation.parent_record_hash": delegation.parent_record_hash,
     "delegation.verify_delegation_link":
@@ -170,6 +173,8 @@ CALLS: dict[str, Callable[[Any], Any]] = {
 #: arguments are keyword arguments and are swept below.
 NO_ARGUMENT_TO_SWEEP = {
     "sign.generate_key", "sign.load_signing_key",
+    # Takes nothing: returns fresh random bytes.
+    "edge.new_commitment_key",
     # Takes nothing: reads the packaged schema files and returns the eat_profile URIs they
     # declare. Its one failure mode is a build with no usable schema, which it raises
     # RuntimeError for and which `test_sign.py` covers.
@@ -228,6 +233,10 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
     "behavior.verify_run": (
         lambda: {"blocks": [], "pinned_keys": {}, "max_blocks": 10},
         ("pinned_keys", "max_blocks"),
+    ),
+    "edge.start_run": (
+        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None},
+        ("contract", "manifest", "sink", "clock"),
     ),
     "citation.check_citations": (
         lambda: {"record": _TRUST_RECORD, "resolver": None}, ("resolver",),
@@ -407,7 +416,8 @@ def test_every_public_function_is_either_swept_or_declared_unsweepable() -> None
 
 
 def _module_of(name: str) -> Any:
-    return {"behavior": behavior, "citation": citation, "content_marking": content_marking,
+    return {"behavior": behavior, "edge": edge, "citation": citation,
+            "content_marking": content_marking,
             "delegation": delegation,
             "intent_bridge": intent_bridge, "platform_measurement": platform_measurement,
             "provenance": provenance, "revocation": revocation, "sign": sign,
@@ -483,6 +493,7 @@ def test_no_keyword_argument_leaks_an_undocumented_exception(name: str, param: s
 KEYWORD_REACHES: dict[str, tuple[str, Any, str]] = {
     "behavior.sign_block": ("key", "a-string", "ValueError"),
     "behavior.verify_run": ("pinned_keys", "a-string", "ValueError"),
+    "edge.start_run": ("contract", "a-string", "ValueError"),
     "citation.check_citations": ("resolver", "a-string", "ValueError"),
     "delegation.parent_record_hash": ("algorithm", 123, "DelegationError"),
     "delegation.verify_delegation_link": ("parent", None, "DelegationError"),
@@ -707,6 +718,8 @@ REACHES: dict[str, tuple[Any, str]] = {
     "behavior.block_digest": (float("nan"), "ValueError"),
     "behavior.sign_block": (None, "ValueError"),
     "behavior.verify_run": (None, "ValueError"),
+    "edge.start_run": (None, "ValueError"),
+    "edge.read_jsonl": (None, "ValueError"),
     "citation.check_citations": (None, "ValueError"),
     "delegation.parent_record_hash": (None, "DelegationError"),
     "delegation.verify_delegation_link": (None, "DelegationError"),
