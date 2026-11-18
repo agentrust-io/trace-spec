@@ -370,8 +370,9 @@ class LiveEdge:
     have published. With no tip from the wrapper, its run_start (the run_id)
     stands in. Publishes this edge's own tip after each block.
 
-    ``close`` stops the timer and writes a last heartbeat, so the record shows
-    the edge was alive until then.
+    With the timer on, an edge with no blocks yet writes a heartbeat at once, so
+    the record shows when it came up. ``close`` stops the timer and writes a last
+    heartbeat, so the record shows the edge was alive until then.
     """
 
     def __init__(
@@ -401,6 +402,8 @@ class LiveEdge:
         self._thread: threading.Thread | None = None
         if chain.tip is not None:
             self._publish()
+        elif timer and not chain.ended:
+            self._beat()
         if timer:
             self._thread = threading.Thread(
                 target=self._run, name=f"heartbeat-{chain.edge}", daemon=True

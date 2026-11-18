@@ -475,7 +475,8 @@ def test_activity_postpones_the_timed_heartbeat(tmp_path: pathlib.Path) -> None:
     cmcp.close()
     live["model-gateway"].close()
     kinds = [b["kind"] for b in blocks if b["edge"] == "cmcp"]
-    assert kinds.count("heartbeat") == 1 and kinds[-1] == "heartbeat"  # only the closing one
+    # Only the one that announces the edge and the closing one.
+    assert kinds == ["heartbeat"] + ["tool_call"] * 6 + ["heartbeat"]
 
 
 def test_close_stops_the_timer_and_nothing_follows_the_end(tmp_path: pathlib.Path) -> None:
@@ -559,3 +560,16 @@ def test_a_heartbeat_appended_directly_does_not_count(tmp_path: pathlib.Path) ->
     cmcp.append("heartbeat", {"peers": {"wrapper": wrapper.chain.tip}})
     cmcp.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
     assert [b["kind"] for b in blocks if b["edge"] == "cmcp"] == ["heartbeat", "tool_call"]
+
+
+def test_a_live_edge_announces_itself_when_it_opens(tmp_path: pathlib.Path) -> None:
+    _, blocks, board, wrapper, live = _live_run(tmp_path, every_seconds=3600)
+    first = [b for b in blocks if b["edge"] == "cmcp"]
+    assert [b["kind"] for b in first] == ["heartbeat"]
+    assert first[0]["body"]["peers"] == {"wrapper": wrapper.chain.tip}
+    assert board.read()["cmcp"] == behavior.block_digest(first[0])
+    for e in live.values():
+        e.close()
+    quiet = edge.LiveEdge(EdgeChain("sandbox", Ed25519PrivateKey.generate(), run_id=D1),
+                          timer=False)
+    assert quiet.chain.tip is None  # no timer, no announcement
