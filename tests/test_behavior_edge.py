@@ -322,3 +322,16 @@ def test_load_run_file_turns_read_errors_into_value_error(tmp_path: pathlib.Path
     bad.write_bytes(b"\xff\xfe")
     with pytest.raises(ValueError, match="cannot read"):
         edge.load_run_file(bad)
+
+
+def test_a_sink_that_cannot_write_refuses_at_once(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "a-dir").mkdir()
+    with pytest.raises(ValueError, match="cannot write blocks"):
+        JsonlSink(tmp_path / "a-dir")
+    (tmp_path / "a-file").write_text("")
+    with pytest.raises(ValueError, match="cannot write blocks"):
+        JsonlSink(tmp_path / "a-file" / "blocks.jsonl")
+    with pytest.raises(ValueError, match="str or os.PathLike"):
+        JsonlSink(7)  # type: ignore[arg-type]
+    sink = JsonlSink(tmp_path / "new" / "blocks.jsonl")
+    assert sink.path.exists() and sink.path.read_text() == ""

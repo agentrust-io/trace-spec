@@ -271,8 +271,15 @@ class JsonlSink:
     so a block reported as emitted survives a crash of the edge."""
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
+        if not isinstance(path, (str, os.PathLike)):
+            raise ValueError("path must be a str or os.PathLike")
         self.path = pathlib.Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Fail now, not at the first block: an edge that cannot write must not start.
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.open("a", encoding="utf-8").close()
+        except OSError as exc:
+            raise ValueError(f"cannot write blocks to {str(self.path)!r}: {exc}") from exc
         self._lock = threading.Lock()
 
     def __call__(self, block: dict[str, Any]) -> None:
