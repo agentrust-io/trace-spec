@@ -16,15 +16,18 @@ Errors are ValueError.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import os
 import pathlib
+import re
 import secrets
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -35,6 +38,85 @@ Sink = Callable[[dict[str, Any]], None]
 
 #: Bytes in a run's commitment key.
 COMMITMENT_KEY_BYTES = 32
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9._:/@+-]{1,256}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_B64URL = re.compile(r"[A-Za-z0-9_-]+")
+_RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
+
+
+def identifier(value: str) -> tuple[str, bool]:
+    """*value* itself when it is a block identifier, else ``sha256:`` of its UTF-8
+    bytes; the flag says it was hashed, which the block marks as derived.
+
+    Unkeyed on purpose: names of tools, servers and models are not secret, and
+    the same name then has the same identifier in every run. A name that looks
+    like a digest is hashed too, so it is never mistaken for a hashed one.
+    """
+    if not isinstance(value, str):
+        raise ValueError("value must be a str")
+    if _IDENTIFIER.fullmatch(value) and not _DIGEST.fullmatch(value):
+        return value, False
+    raw = value.encode("utf-8", "surrogatepass")
+    return "sha256:" + hashlib.sha256(raw).hexdigest(), True
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """What the wrapper hands one edge for one run: the run, the edge's signing
+    key, the run's commitment key, and where the edge writes its blocks."""
+
+    run_id: str
+    edge_key: Ed25519PrivateKey
+    commitment_key: bytes
+    blocks: pathlib.Path
+
+
+def load_run_file(path: str | os.PathLike[str]) -> RunContext:
+    """Read a run file the wrapper wrote for one edge, strictly::
+
+        {"run_id": "sha256:<64 hex>",
+         "edge_key": "<unpadded base64url Ed25519 private key, 32 bytes>",
+         "commitment_key": "<unpadded base64url, at least 32 bytes>",
+         "blocks": "<path the edge appends its blocks to>"}
+    """
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("path must be a str or os.PathLike")
+    try:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"cannot read run file {path!r}: {exc}") from exc
+    try:
+        raw = json.loads(text, object_pairs_hook=_unique, parse_constant=_finite)
+    except RecursionError as exc:
+        raise ValueError("run file is nested too deeply") from exc
+    if not isinstance(raw, dict) or set(raw) != _RUN_FILE_MEMBERS:
+        raise ValueError("run file must hold exactly run_id, edge_key, commitment_key and blocks")
+    if not isinstance(raw["run_id"], str) or not _DIGEST.fullmatch(raw["run_id"]):
+        raise ValueError("run_id must be sha256:<64 hex>")
+    seed = _b64url(raw["edge_key"], "edge_key")
+    if len(seed) != 32:
+        raise ValueError("edge_key must be a 32-byte Ed25519 private key")
+    commitment_key = _b64url(raw["commitment_key"], "commitment_key")
+    if len(commitment_key) < COMMITMENT_KEY_BYTES:
+        raise ValueError(f"commitment_key must be at least {COMMITMENT_KEY_BYTES} bytes")
+    if not isinstance(raw["blocks"], str) or not raw["blocks"]:
+        raise ValueError("blocks must be a path")
+    return RunContext(
+        run_id=raw["run_id"],
+        edge_key=Ed25519PrivateKey.from_private_bytes(seed),
+        commitment_key=commitment_key,
+        blocks=pathlib.Path(raw["blocks"]),
+    )
+
+
+def _b64url(value: Any, name: str) -> bytes:
+    if not isinstance(value, str) or not _B64URL.fullmatch(value) or len(value) % 4 == 1:
+        raise ValueError(f"{name} must be unpadded base64url")
+    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != value:
+        raise ValueError(f"{name} must be canonical base64url")
+    return raw
 
 
 def new_commitment_key() -> bytes:

@@ -109,6 +109,8 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "behavior.verify_run": lambda v: behavior.verify_run(v, {}),
     "edge.start_run": edge.start_run,
     "edge.read_jsonl": edge.read_jsonl,
+    "edge.identifier": edge.identifier,
+    "edge.load_run_file": edge.load_run_file,
     "citation.check_citations": lambda v: citation.check_citations(v, None),
     "delegation.parent_record_hash": delegation.parent_record_hash,
     "delegation.verify_delegation_link":
@@ -720,6 +722,8 @@ REACHES: dict[str, tuple[Any, str]] = {
     "behavior.verify_run": (None, "ValueError"),
     "edge.start_run": (None, "ValueError"),
     "edge.read_jsonl": (None, "ValueError"),
+    "edge.identifier": (None, "ValueError"),
+    "edge.load_run_file": (None, "ValueError"),
     "citation.check_citations": (None, "ValueError"),
     "delegation.parent_record_hash": (None, "DelegationError"),
     "delegation.verify_delegation_link": (None, "DelegationError"),
