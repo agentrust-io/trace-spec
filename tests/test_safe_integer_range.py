@@ -79,6 +79,8 @@ BOUNDED_SCHEMAS = (
     # source under `schema/`.
     "src/agentrust_trace/schema/trace-revocation.json",
     "src/agentrust_trace/schema/trace-revocation-bundle.json",
+    # The packaged copy of schema/behavior-trace-block-experimental-v1.json.
+    "src/agentrust_trace/schema/behavior-trace-block-experimental-v1.json",
 )
 UNBOUNDED_SCHEMAS = {
     "src/agentrust_trace/schema/trace-v0.1.json": (

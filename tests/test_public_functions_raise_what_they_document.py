@@ -52,7 +52,8 @@ from typing import Any
 import pytest
 
 import agentrust_trace as at
-from agentrust_trace import (citation, content_marking, delegation, generate_key, intent_bridge,
+from agentrust_trace import (behavior, citation, content_marking, delegation, generate_key,
+                             intent_bridge,
                              key_to_jwk, platform_measurement, provenance, revocation, sign,
                              successor_observation, validate)
 
@@ -68,6 +69,8 @@ JUNK: tuple[Any, ...] = (
 #: public function in that module is a leak: a caller written against the documented
 #: contract does not catch it.
 DOCUMENTED: dict[str, tuple[str, ...]] = {
+    # Bad blocks inside a run are reported as codes; only a malformed argument raises.
+    "behavior": ("ValueError",),
     "citation": ("ValueError",),
     "delegation": ("DelegationError",),
     "platform_measurement": ("ValueError",),
@@ -100,6 +103,9 @@ _AUTHORIZATION = {"iss": "https://a.example", "sub": "urn:agent:x", "iat": int(t
 
 #: name -> a call varying only the first positional argument.
 CALLS: dict[str, Callable[[Any], Any]] = {
+    "behavior.block_digest": behavior.block_digest,
+    "behavior.sign_block": lambda v: behavior.sign_block(v, _KEY),
+    "behavior.verify_run": lambda v: behavior.verify_run(v, {}),
     "citation.check_citations": lambda v: citation.check_citations(v, None),
     "delegation.parent_record_hash": delegation.parent_record_hash,
     "delegation.verify_delegation_link":
@@ -218,6 +224,11 @@ _TRUST_RECORD = _VECTOR["records"][0]
 #: baseline is asserted to succeed before anything is varied, so a leak reported here
 #: is from the varied parameter and not from a baseline that was already broken.
 KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] = {
+    "behavior.sign_block": (lambda: {"block": {"kind": "run_start"}, "key": _KEY}, ("key",)),
+    "behavior.verify_run": (
+        lambda: {"blocks": [], "pinned_keys": {}, "max_blocks": 10},
+        ("pinned_keys", "max_blocks"),
+    ),
     "citation.check_citations": (
         lambda: {"record": _TRUST_RECORD, "resolver": None}, ("resolver",),
     ),
@@ -396,7 +407,7 @@ def test_every_public_function_is_either_swept_or_declared_unsweepable() -> None
 
 
 def _module_of(name: str) -> Any:
-    return {"citation": citation, "content_marking": content_marking,
+    return {"behavior": behavior, "citation": citation, "content_marking": content_marking,
             "delegation": delegation,
             "intent_bridge": intent_bridge, "platform_measurement": platform_measurement,
             "provenance": provenance, "revocation": revocation, "sign": sign,
@@ -470,6 +481,8 @@ def test_no_keyword_argument_leaks_an_undocumented_exception(name: str, param: s
 #: One (parameter, value) per keyword-swept function that must reach the function and
 #: come back as the documented refusal, so a clean sweep above means the call arrived.
 KEYWORD_REACHES: dict[str, tuple[str, Any, str]] = {
+    "behavior.sign_block": ("key", "a-string", "ValueError"),
+    "behavior.verify_run": ("pinned_keys", "a-string", "ValueError"),
     "citation.check_citations": ("resolver", "a-string", "ValueError"),
     "delegation.parent_record_hash": ("algorithm", 123, "DelegationError"),
     "delegation.verify_delegation_link": ("parent", None, "DelegationError"),
@@ -691,6 +704,9 @@ def test_no_public_function_raises_an_undocumented_exception(name: str) -> None:
 #: `sign_bridge` legitimately accept most of it, so "most inputs raised" is a property
 #: of the function rather than evidence the call is wired up. An explicit witness is.
 REACHES: dict[str, tuple[Any, str]] = {
+    "behavior.block_digest": (float("nan"), "ValueError"),
+    "behavior.sign_block": (None, "ValueError"),
+    "behavior.verify_run": (None, "ValueError"),
     "citation.check_citations": (None, "ValueError"),
     "delegation.parent_record_hash": (None, "DelegationError"),
     "delegation.verify_delegation_link": (None, "DelegationError"),

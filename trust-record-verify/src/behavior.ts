@@ -1,7 +1,7 @@
 /**
  * Verify behavior-trace blocks (docs/rfcs/behavior-trace.md).
  *
- * Experimental. Implements the same rules as prototype/behavior_trace.py.
+ * Experimental. Implements the same rules as agentrust_trace.behavior.
  * Section 6 of the RFC says how the two are held to each other.
  *
  * Bad configuration (`pinnedKeys`, a non-array `blocks`) throws a

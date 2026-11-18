@@ -71,7 +71,7 @@ with codes. A bad `pinnedKeys` throws; bad blocks only ever become codes.
 Runs over 100,000 blocks throw unless you pass `{ maxBlocks }`; `null` lifts the limit.
 Bound the input's size in bytes before parsing it.
 
-It implements the same rules as `prototype/behavior_trace.py`. Section 6 of the RFC says
+It implements the same rules as `agentrust_trace.behavior`. Section 6 of the RFC says
 how the two are held to each other: the vectors in
 [`examples/behavior-trace/`](../examples/behavior-trace/) and a randomized comparison.
 
