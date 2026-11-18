@@ -3,7 +3,7 @@
 What a requester asked an agent run to do, signed by the requester before the run starts, and the keys the run's record must be signed with.
 
 **Status:** Submitted as a candidate Draft Specification under `GOVERNANCE.md` ("Pre-Draft"). It has not been designated a Pre-Draft by the Project Lead, and binds nothing. Experimental wire, `agentrust-task-contract/experimental-v1`.
-**Scope:** The contract format, its signature, and verifying a run against it. The deviation signals computed from a contract and a run are later work.
+**Scope:** The contract format, its signature, and verifying a run against it. The deviation signals computed from a contract and a run are in `docs/rfcs/deviation-signals.md`.
 **Schema:** `schema/task-contract-experimental-v1.json`.
 **Reference code:** `agentrust_trace.contract` and `verifyContractedRun` in `trust-record-verify`, held to each other as the block verifiers are (section 5).
 **Vectors:** `examples/task-contract/`, built by `gen_vectors.py` from raw primitives.
@@ -47,6 +47,7 @@ A task contract answers those three before the run starts. The requester signs i
 | `limits` | Optional. Whole numbers from 1 to 2^53 - 1. |
 | `baseline` | Optional. `max_calls_per_tool_per_min` maps a tool to a rate. |
 | `heartbeat` | Optional. Overrides the heartbeat defaults (`every_seconds` 10, `every_blocks` 10, `missed_after` 3). |
+| `signals` | Optional. Overrides the signal thresholds of `docs/rfcs/deviation-signals.md`: `loop_repeats` (2 or more, default 3), `failure_streak` (1 or more, default 3), `budget_percents` (1 to 10 distinct whole percentages from 1 to 100, default 50, 80, 100). |
 | `edge_keys` | Required. Maps an edge name to 1 to 16 public JWKs; `wrapper` must be present. Exactly the `pinned_keys` argument of the block verifier. |
 | `tier` | Required. `quick` or `confined`. |
 | `sig` | Required. Ed25519 by `requester.key` over the RFC 8785 bytes of the contract without `sig`; `kid` is that key's RFC 7638 thumbprint. |
@@ -57,7 +58,7 @@ Every object is closed: a member not listed is a schema failure. A JWK with a pr
 
 ### 2.1 What is checked now, and what is not
 
-Every member is covered by the signature. The verifier in section 3 checks the signature, the requester, the binding to the run and the edge keys. `scope`, `plan`, `limits`, `baseline` and `heartbeat` are inputs to the deviation signals (later work); this version only fixes their form. Members a run could not yet be checked against (domains, data classes, egress, cost, action tickets, hidden thresholds) are left out rather than carried unchecked: a member nothing checks would read as enforced.
+Every member is covered by the signature. The verifier in section 3 checks the signature, the requester, the binding to the run and the edge keys. `scope`, `plan`, `limits`, `baseline`, `heartbeat` and `signals` are inputs to the deviation signals (`docs/rfcs/deviation-signals.md`). Members a run could not yet be checked against (domains, data classes, egress, cost, action tickets, hidden thresholds) are left out rather than carried unchecked: a member nothing checks would read as enforced.
 
 ### 2.2 Why a plan step names a tool only
 
@@ -83,4 +84,4 @@ Both run every vector in `examples/task-contract/` (`tests/test_task_contract.py
 
 ## 6. Later work
 
-The deviation signals over a contract and a run; edge-observed plan matching for arguments; passkey (WebAuthn) requester signatures, which `sig.alg` leaves room for; contract amendments for long runs; and the members section 2.1 leaves out, each with the edge that observes it.
+Edge-observed plan matching for arguments; passkey (WebAuthn) requester signatures, which `sig.alg` leaves room for; contract amendments for long runs; and the members section 2.1 leaves out, each with the edge that observes it.

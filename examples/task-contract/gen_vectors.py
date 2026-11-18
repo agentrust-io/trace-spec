@@ -69,6 +69,7 @@ def full() -> dict[str, Any]:
                    "max_input_tokens": 100000, "max_output_tokens": 20000},
         "baseline": {"max_calls_per_tool_per_min": {"search": 20}},
         "heartbeat": {"every_seconds": 10, "every_blocks": 10, "missed_after": 3},
+        "signals": {"loop_repeats": 3, "failure_streak": 3, "budget_percents": [50, 80, 100]},
         "edge_keys": {e: [bt._jwk(bt.KEYS[e])] for e in ("wrapper", "model-gateway", "cmcp")},
         "tier": "quick",
     }
@@ -182,6 +183,10 @@ def vectors() -> list[Vector]:
         schema("13-schema-no-sig", "the contract is unsigned", full()),
         schema("14-schema-baseline-name", "a baseline names a non-identifier",
                resigned("baseline/max_calls_per_tool_per_min", {"a b": 1})),
+        schema("33-schema-budget-percent-over-100", "a budget percent above 100",
+               resigned("signals/budget_percents", [50, 150])),
+        schema("34-schema-loop-repeats-one", "a loop of one call is no loop",
+               resigned("signals/loop_repeats", 1)),
         ("15-signature-body-changed", "the task changed after signing",
          changed(good, "task/statement_commitment", "sha256:" + "0" * 64), run, None,
          "rejected", ["contract_signature_invalid"]),

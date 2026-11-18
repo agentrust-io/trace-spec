@@ -23,7 +23,7 @@ const VECTORS = readdirSync(DIR)
   .map((name) => ({ name, ...JSON.parse(readFileSync(join(DIR, name), "utf8")) }));
 
 test("all vectors were found", () => {
-  assert.equal(VECTORS.length, 32);
+  assert.equal(VECTORS.length, 34);
 });
 
 for (const v of VECTORS) {

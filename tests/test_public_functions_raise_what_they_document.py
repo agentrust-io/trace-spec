@@ -53,7 +53,7 @@ import pytest
 
 import agentrust_trace as at
 from agentrust_trace import (behavior, citation, content_marking, contract, delegation, edge,
-                             generate_key,
+                             generate_key, signals,
                              intent_bridge,
                              key_to_jwk, platform_measurement, provenance, revocation, sign,
                              successor_observation, validate)
@@ -75,6 +75,7 @@ DOCUMENTED: dict[str, tuple[str, ...]] = {
     "edge": ("ValueError",),
     # Like behavior: a bad contract or run is reported as codes.
     "contract": ("ValueError",),
+    "signals": ("ValueError",),
     "citation": ("ValueError",),
     "delegation": ("DelegationError",),
     "platform_measurement": ("ValueError",),
@@ -118,6 +119,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "contract.sign_contract": lambda v: contract.sign_contract(v, _KEY),
     "contract.verify_contract": contract.verify_contract,
     "contract.verify_contracted_run": lambda v: contract.verify_contracted_run(v, {}),
+    "signals.run_report": lambda v: signals.run_report(v, {}),
     "citation.check_citations": lambda v: citation.check_citations(v, None),
     "delegation.parent_record_hash": delegation.parent_record_hash,
     "delegation.verify_delegation_link":
@@ -252,6 +254,10 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
         lambda: {"contract": {}, "trusted_requesters": None}, ("trusted_requesters",),
     ),
     "contract.verify_contracted_run": (
+        lambda: {"blocks": [], "contract": {}, "trusted_requesters": None, "max_blocks": 10},
+        ("contract", "trusted_requesters", "max_blocks"),
+    ),
+    "signals.run_report": (
         lambda: {"blocks": [], "contract": {}, "trusted_requesters": None, "max_blocks": 10},
         ("contract", "trusted_requesters", "max_blocks"),
     ),
@@ -433,7 +439,8 @@ def test_every_public_function_is_either_swept_or_declared_unsweepable() -> None
 
 
 def _module_of(name: str) -> Any:
-    return {"behavior": behavior, "edge": edge, "contract": contract, "citation": citation,
+    return {"behavior": behavior, "edge": edge, "contract": contract, "signals": signals,
+            "citation": citation,
             "content_marking": content_marking,
             "delegation": delegation,
             "intent_bridge": intent_bridge, "platform_measurement": platform_measurement,
@@ -514,6 +521,7 @@ KEYWORD_REACHES: dict[str, tuple[str, Any, str]] = {
     "contract.sign_contract": ("key", "a-string", "ValueError"),
     "contract.verify_contract": ("trusted_requesters", "a-string", "ValueError"),
     "contract.verify_contracted_run": ("trusted_requesters", "a-string", "ValueError"),
+    "signals.run_report": ("trusted_requesters", "a-string", "ValueError"),
     "citation.check_citations": ("resolver", "a-string", "ValueError"),
     "delegation.parent_record_hash": ("algorithm", 123, "DelegationError"),
     "delegation.verify_delegation_link": ("parent", None, "DelegationError"),
@@ -745,6 +753,7 @@ REACHES: dict[str, tuple[Any, str]] = {
     "contract.contract_digest": (float("nan"), "ValueError"),
     "contract.sign_contract": (None, "ValueError"),
     "contract.verify_contracted_run": (None, "ValueError"),
+    "signals.run_report": (None, "ValueError"),
     "citation.check_citations": (None, "ValueError"),
     "delegation.parent_record_hash": (None, "DelegationError"),
     "delegation.verify_delegation_link": (None, "DelegationError"),

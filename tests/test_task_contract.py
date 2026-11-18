@@ -31,7 +31,7 @@ def _load(path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_all_vectors_were_found() -> None:
-    assert len(VECTORS) == 32
+    assert len(VECTORS) == 34
 
 
 @pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)

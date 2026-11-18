@@ -177,7 +177,18 @@ def task_contract() -> list[Vector]:
                  lambda e: e["classification"], lambda e: list(e["codes"]))
 
 
+def signals() -> list[Vector]:
+    """A rejected run's codes, or the rules that fired on a run that verified, so each
+    rule needs two vectors; `tests/test_signals.py` runs every vector."""
+    def codes(e):
+        if e["signals"] is None:
+            return list(e["verification"]["codes"])
+        return sorted({f["signal"] for f in e["signals"]})
+    return _load("signals", lambda e: e["verification"]["classification"], codes)
+
+
 SETS = {
+    "signals": (signals, None),
     "behavior-trace": (behavior_trace, None),
     "task-contract": (task_contract, None),
     "build-provenance-depth": (build_provenance_depth, _depth_boundary),

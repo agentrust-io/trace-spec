@@ -34,6 +34,7 @@ export {
   type VerifyContractedRunOptions,
   type VerifyContractOptions,
 } from "./contract.js";
+export { runReport, SIGNAL_RULESET, SIGNAL_SEVERITY, type Fact, type RunReport } from "./signals.js";
 export {
   checkCitations,
   SURFACES,

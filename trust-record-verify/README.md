@@ -87,6 +87,15 @@ the contract alone. A bad contract or run only ever becomes codes.
 It implements the same rules as `agentrust_trace.contract`, held to it by the vectors in
 [`examples/task-contract/`](../examples/task-contract/).
 
+## Deviation signals (experimental)
+
+`runReport(blocks, contract)` verifies a run against its contract and lists the facts
+the rules in [`docs/rfcs/deviation-signals.md`](../docs/rfcs/deviation-signals.md)
+produce from it: a tool outside the contract's scope, a call off the plan, a repeated
+call, a run of failures, a budget percentage reached, a silent edge. Facts, never
+verdicts. A rejected run has no signals. It produces exactly what `agentrust_trace.signals`
+produces, held to it by the vectors in [`examples/signals/`](../examples/signals/).
+
 ## What it does not do
 
 - No chain walk. The `delegation` block is normative in v0.2 and what a verifier does with a

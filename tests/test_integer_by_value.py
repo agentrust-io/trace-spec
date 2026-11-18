@@ -987,6 +987,8 @@ def test_the_scan_knows_every_integer_member() -> None:
         ("baseline", "max_calls_per_tool_per_min"),
         ("heartbeat", "every_seconds"), ("heartbeat", "every_blocks"),
         ("heartbeat", "missed_after"),
+        ("signals", "loop_repeats"), ("signals", "failure_streak"),
+        ("signals", "budget_percents"),
     }
 
 

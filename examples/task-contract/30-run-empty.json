@@ -48,6 +48,15 @@
       "every_blocks": 10,
       "missed_after": 3
     },
+    "signals": {
+      "loop_repeats": 3,
+      "failure_streak": 3,
+      "budget_percents": [
+        50,
+        80,
+        100
+      ]
+    },
     "edge_keys": {
       "wrapper": [
         {
@@ -75,7 +84,7 @@
     "sig": {
       "alg": "Ed25519",
       "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
-      "value": "B2EPAUpC9HgAUu4sX-uddGbx74Gu_r3MpSE4NCzJqts2EMAgU2p_GgFrYpDoti2P0ftE86NOdBVqQarTVY7wDA"
+      "value": "PRND1u2YmhrSXDRPvlwv8EJiqbGt50YLQ5wMyDH5nYs2JayYaePp7TctxCSKLK8Rld4oDckN6AL9-dlIC8onCA"
     }
   },
   "blocks": [],

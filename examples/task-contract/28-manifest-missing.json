@@ -48,6 +48,15 @@
       "every_blocks": 10,
       "missed_after": 3
     },
+    "signals": {
+      "loop_repeats": 3,
+      "failure_streak": 3,
+      "budget_percents": [
+        50,
+        80,
+        100
+      ]
+    },
     "edge_keys": {
       "wrapper": [
         {
@@ -75,7 +84,7 @@
     "sig": {
       "alg": "Ed25519",
       "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
-      "value": "B2EPAUpC9HgAUu4sX-uddGbx74Gu_r3MpSE4NCzJqts2EMAgU2p_GgFrYpDoti2P0ftE86NOdBVqQarTVY7wDA"
+      "value": "PRND1u2YmhrSXDRPvlwv8EJiqbGt50YLQ5wMyDH5nYs2JayYaePp7TctxCSKLK8Rld4oDckN6AL9-dlIC8onCA"
     }
   },
   "blocks": [
@@ -91,22 +100,22 @@
         "duration_ms": 5
       },
       "body": {
-        "contract": "sha256:b7a7a7ff125ca1f03322d96434955d18834b88816fd0c0b37c6dc34be59f7b0c"
+        "contract": "sha256:3a7a0f02f1c648ba60ff5709b31def684c4cefdccf1ee9089e4fc40e55e48954"
       },
       "sig": {
         "alg": "Ed25519",
         "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
-        "value": "Sp3DuFm0lf3OO2qP-pNPmBZQN7UtoAYYNreb8Y5MmzkZTExgQ9D1Ct19dVCjNDGHw0yQyWeeYuNryKzoE8nABQ"
+        "value": "u5KOwLawkmCKr_ryhT4kdQ989uzJta9xGAB4VGdl1PS6poKDvvJQkXoTN5irafFG51zwipbUgVHgrc5HfKY2Aw"
       }
     },
     {
       "v": "behavior-trace-block/experimental-v1",
-      "run_id": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "run_id": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "edge": "model-gateway",
       "seq": 0,
-      "prev": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "prev": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "parents": [
-        "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d"
+        "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30"
       ],
       "kind": "model_call",
       "t": {
@@ -127,17 +136,17 @@
       "sig": {
         "alg": "Ed25519",
         "kid": "nRIE2VmKdMjL1JD7tbV7fXVgXxmv0GKnMFWRUJMTf9Q",
-        "value": "bSUafn8mnQWAD4lsybnNsdnj1N_8spvl9zgMo-SKB58FKCnghG6W1IkwQl1jAqZOQkUFypJLU1YjVYtB-YHVAg"
+        "value": "Rk0Gy-cyWcyQSq34f4C_WMF0Qp0NkBRfdvLI3jsDZz0T7E1aqwKwVNYqY_lcTLuhONJV24GzDm6QDdFB74vTDw"
       }
     },
     {
       "v": "behavior-trace-block/experimental-v1",
-      "run_id": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "run_id": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "edge": "cmcp",
       "seq": 0,
-      "prev": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "prev": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "parents": [
-        "sha256:74d9f4ca4239c89c2ddcc781154dbad8394072497712e55e8a3e4b12d12a6ffc"
+        "sha256:5be4b965375644308dacd2178179c633dfd6550620dda2b36989f1ee774945f8"
       ],
       "kind": "tool_call",
       "t": {
@@ -152,17 +161,17 @@
       "sig": {
         "alg": "Ed25519",
         "kid": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
-        "value": "_jOyNd16jKi-sHhd5_uT4acITOzlw513DxMZpeB7wCf1nQNkPI0V6yqz98xMd4Wo3p1NN_3AwwK7m66Y9pjeAA"
+        "value": "iXlfBJpetQqVyHwK-wRr5g5peAdFL3oywAUsqlbDHbCNp17UM5SFiCXarBu-YVO4WviMVTOb2-F8GEskfsFkBA"
       }
     },
     {
       "v": "behavior-trace-block/experimental-v1",
-      "run_id": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "run_id": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "edge": "wrapper",
       "seq": 1,
-      "prev": "sha256:8d61da52a239503c0cb83e0510d112b8cfaca7f8b85b2978ba66f13828ab5f0d",
+      "prev": "sha256:6597e705218b68f32cbb1607deb52002040c117e2bddbf24add00a80eab04c30",
       "parents": [
-        "sha256:b38c9a68a2e578b039909812a0cb020bd3d3d7730018915bffd0ecff04f0b877"
+        "sha256:afe4e8ebc0cfd73ba0c8e227130c297aa89455afe774f224b297827ae3955223"
       ],
       "kind": "run_end",
       "t": {
@@ -175,7 +184,7 @@
       "sig": {
         "alg": "Ed25519",
         "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
-        "value": "_F4ZqMXWHQbx91dI6PuQrB7kuk0DgEznR0mYB3ruyqi-Ub-SHn9DlMiccR91UPegIUAF8j-m0jUFkQLp94b3AQ"
+        "value": "hZ_fWkWp74J01tBiULTFJGfS6gweA1oDhwmc5HgcAQLGvQVXVejCjYiTOIQHI6z-3LSacPo3Yw80kzLnWfJcCA"
       }
     }
   ],
