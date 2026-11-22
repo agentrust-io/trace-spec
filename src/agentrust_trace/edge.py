@@ -46,7 +46,7 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9._:/@+-]{1,256}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 _RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
-_RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips"})
+_RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips", "content"})
 _MAX_SAFE = 2**53 - 1
 #: Heartbeat defaults of the trust design; a task contract's ``heartbeat`` overrides them.
 HEARTBEAT_EVERY_SECONDS = 10
@@ -82,6 +82,8 @@ class RunContext:
     every_blocks: int = HEARTBEAT_EVERY_BLOCKS
     #: Where the run's edges share their tips, or None for none.
     tips: pathlib.Path | None = None
+    #: Where this edge keeps what it commits to, or None to keep nothing.
+    content: pathlib.Path | None = None
 
 
 def load_run_file(path: str | os.PathLike[str]) -> RunContext:
@@ -92,7 +94,8 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
          "commitment_key": "<unpadded base64url, at least 32 bytes>",
          "blocks": "<path the edge appends its blocks to>",
          "heartbeat": {"every_seconds": 10, "every_blocks": 10},   (optional)
-         "tips": "<directory the run's edges share tips in>"}      (optional)
+         "tips": "<directory the run's edges share tips in>",      (optional)
+         "content": "<file this edge keeps committed content in>"} (optional)
     """
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("path must be a str or os.PathLike")
@@ -111,7 +114,7 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
     ):
         raise ValueError(
             "run file must hold run_id, edge_key, commitment_key and blocks,"
-            " and optionally heartbeat and tips"
+            " and optionally heartbeat, tips and content"
         )
     if not isinstance(raw["run_id"], str) or not _DIGEST.fullmatch(raw["run_id"]):
         raise ValueError("run_id must be sha256:<64 hex>")
@@ -133,6 +136,9 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
     tips = raw.get("tips")
     if tips is not None and (not isinstance(tips, str) or not tips):
         raise ValueError("tips must be a path")
+    content = raw.get("content")
+    if content is not None and (not isinstance(content, str) or not content):
+        raise ValueError("content must be a path")
     return RunContext(
         run_id=raw["run_id"],
         edge_key=Ed25519PrivateKey.from_private_bytes(seed),
@@ -141,6 +147,7 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
         every_seconds=beat.get("every_seconds", HEARTBEAT_EVERY_SECONDS),
         every_blocks=beat.get("every_blocks", HEARTBEAT_EVERY_BLOCKS),
         tips=pathlib.Path(tips) if tips is not None else None,
+        content=pathlib.Path(content) if content is not None else None,
     )
 
 
@@ -159,23 +166,70 @@ def new_commitment_key() -> bytes:
 
 
 class Committer:
-    """Commits content under one run's key."""
+    """Commits content under one run's key. With *keep*, each committed value is
+    also handed to it with its commitment (see ContentLog)."""
 
-    def __init__(self, key: bytes) -> None:
+    def __init__(self, key: bytes, keep: Callable[[str, bytes], None] | None = None) -> None:
         if not isinstance(key, bytes) or len(key) < COMMITMENT_KEY_BYTES:
             raise ValueError(f"commitment key must be at least {COMMITMENT_KEY_BYTES} bytes")
         self._key = key
+        self._keep = keep
 
     def bytes(self, data: bytes) -> str:
         """Commit to *data* exactly as given, such as a request body on the wire."""
         if not isinstance(data, (bytes, bytearray)):
             raise ValueError("data must be bytes")
-        return "hmac-sha256:" + hmac.new(self._key, bytes(data), hashlib.sha256).hexdigest()
+        commitment = "hmac-sha256:" + hmac.new(self._key, bytes(data), hashlib.sha256).hexdigest()
+        if self._keep is not None:
+            self._keep(commitment, bytes(data))
+        return commitment
 
     def json(self, value: Any) -> str:
         """Commit to a JSON value in its RFC 8785 form, so equal values (key order and
         number spelling aside) give equal commitments."""
         return self.bytes(_jcs(value))
+
+
+class ContentLog:
+    """Keeps what an edge committed to, so the run's owner can see it later: one
+    JSON line per distinct commitment, ``{"commitment": ..., "data": <unpadded
+    base64url>}``, in a file created 0600. Anyone holding the run's commitment
+    key can check each line against the signed block that holds its commitment;
+    a line that does not match proves nothing and is not shown.
+
+    Keeping is best effort: a write that fails is logged and the edge carries
+    on, since the commitment in the block is the record and the content only
+    explains it.
+    """
+
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self._path = pathlib.Path(path)
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+
+    def keep(self, commitment: str, data: bytes) -> None:
+        with self._lock:
+            if commitment in self._seen:
+                return
+            line = json.dumps({"commitment": commitment,
+                               "data": base64.urlsafe_b64encode(data).decode().rstrip("=")})
+            try:
+                fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
+            except OSError as exc:
+                logger.warning("content log %s: could not keep content: %s", self._path, exc)
+                return
+            self._seen.add(commitment)
+
+
+def committer_for(run: RunContext) -> Committer:
+    """The committer an edge uses for *run*: keeping content when the run file
+    names a content file."""
+    if not isinstance(run, RunContext):
+        raise ValueError("run must be a RunContext")
+    log = ContentLog(run.content) if run.content is not None else None
+    return Committer(run.commitment_key, keep=log.keep if log else None)
 
 
 class EdgeChain:

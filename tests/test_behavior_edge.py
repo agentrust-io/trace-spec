@@ -297,6 +297,8 @@ def test_load_run_file(tmp_path: pathlib.Path) -> None:
         ({"blocks": None}, "path"),
         ({"blocks": ...}, "must hold"),
         ({"extra": 1}, "must hold"),
+        ({"content": ""}, "content must be a path"),
+        ({"content": 3}, "content must be a path"),
     ],
 )
 def test_load_run_file_refuses(
@@ -573,3 +575,59 @@ def test_a_live_edge_announces_itself_when_it_opens(tmp_path: pathlib.Path) -> N
     quiet = edge.LiveEdge(EdgeChain("sandbox", Ed25519PrivateKey.generate(), run_id=D1),
                           timer=False)
     assert quiet.chain.tip is None  # no timer, no announcement
+
+
+
+# ── Kept content ─────────────────────────────────────────────────────────────
+
+
+def _kept(path: pathlib.Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_content_is_kept_with_its_commitment_once_and_privately(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "content.jsonl"
+    run = edge.load_run_file(_run_file(tmp_path, content=str(path)))
+    assert run.content == path
+    commit = edge.committer_for(run)
+    first = commit.json({"location": "Paris"})
+    assert commit.json({"location": "Paris"}) == first  # kept once
+    second = commit.bytes(b"8.1 \xc2\xb0C")
+    lines = _kept(path)
+    assert [line["commitment"] for line in lines] == [first, second]
+    data = [base64.urlsafe_b64decode(line["data"] + "=" * (-len(line["data"]) % 4))
+            for line in lines]
+    assert data == [b'{"location":"Paris"}', "8.1 °C".encode()]
+    # Each line checks against its commitment under the run's key, and only that key.
+    plain = edge.Committer(run.commitment_key)
+    assert [plain.bytes(d) for d in data] == [first, second]
+    assert edge.Committer(edge.new_commitment_key()).bytes(data[0]) != first
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert not any("=" in line["data"] for line in lines)
+
+
+def test_no_content_file_means_nothing_is_kept(tmp_path: pathlib.Path) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
+    assert run.content is None
+    edge.committer_for(run).bytes(b"secret")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["run.json"]
+
+
+def test_a_content_file_that_cannot_be_written_does_not_stop_the_edge(
+    tmp_path: pathlib.Path, caplog: Any
+) -> None:
+    missing = tmp_path / "missing-dir" / "c.jsonl"
+    run = edge.load_run_file(_run_file(tmp_path, content=str(missing)))
+    commit = edge.committer_for(run)
+    assert commit.bytes(b"x").startswith("hmac-sha256:")
+    assert "could not keep content" in caplog.text
+
+
+def test_a_failed_write_is_tried_again(tmp_path: pathlib.Path) -> None:
+    """A value whose write failed is not taken as kept."""
+    folder = tmp_path / "later"
+    log = edge.ContentLog(folder / "c.jsonl")
+    log.keep("hmac-sha256:" + "a" * 64, b"x")
+    folder.mkdir()
+    log.keep("hmac-sha256:" + "a" * 64, b"x")
+    assert len(_kept(folder / "c.jsonl")) == 1
