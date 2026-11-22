@@ -631,3 +631,52 @@ def test_a_failed_write_is_tried_again(tmp_path: pathlib.Path) -> None:
     folder.mkdir()
     log.keep("hmac-sha256:" + "a" * 64, b"x")
     assert len(_kept(folder / "c.jsonl")) == 1
+
+
+# ── What an edge states about itself ─────────────────────────────────────────
+
+
+def test_an_edge_states_its_attestation_in_every_heartbeat(tmp_path: pathlib.Path) -> None:
+    from agentrust_trace import behavior
+
+    wrapper_key = Ed25519PrivateKey.generate()
+    wrapper_blocks: list[dict[str, Any]] = []
+    run_chain = edge.start_run(wrapper_key, sink=wrapper_blocks.append,
+                               ext={edge.ATTESTATION: "none"})
+    start = wrapper_blocks[0]
+    assert start["body"]["ext"] == {"attestation": "none"}
+    assert start["provenance"] == {"/body/ext/attestation": "asserted"}
+    run = edge.load_run_file(_run_file(tmp_path, run_id=run_chain.run_id))
+    blocks: list[dict[str, Any]] = []
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False,
+                          ext={edge.ATTESTATION: "software-only", "dev_mode": True})
+    live.beat()
+    live.beat()
+    beats = [b for b in blocks if b["kind"] == "heartbeat"]
+    assert len(beats) == 2
+    for beat in beats:
+        assert beat["body"]["ext"] == {"attestation": "software-only", "dev_mode": True}
+        assert beat["provenance"] == {"/body/ext/attestation": "asserted",
+                                      "/body/ext/dev_mode": "asserted"}
+    run_chain.append("run_end", {"outcome": "completed"})
+    pinned = {"wrapper": [key_to_jwk(wrapper_key)], "cmcp": [key_to_jwk(run.edge_key)]}
+    assert behavior.verify_run(wrapper_blocks + blocks, pinned) == {
+        "classification": "verified", "codes": []}
+    # The statement is signed: changing it breaks the block.
+    beats[0]["body"]["ext"]["attestation"] = "tpm"
+    assert "signature_invalid" in behavior.verify_run(wrapper_blocks + blocks, pinned)["codes"]
+
+
+def test_without_ext_nothing_is_stated(tmp_path: pathlib.Path) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    edge.open_edge(run, "cmcp", sink=blocks.append, timer=False).beat()
+    assert "ext" not in blocks[0]["body"] and "provenance" not in blocks[0]
+
+
+def test_an_edge_cannot_state_free_text(tmp_path: pathlib.Path) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
+    live = edge.open_edge(run, "cmcp", sink=lambda _b: None, timer=False,
+                          ext={edge.ATTESTATION: "trust me, it is attested"})
+    with pytest.raises(ValueError):
+        live.beat()

@@ -254,12 +254,14 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
         ("pinned_keys", "max_blocks"),
     ),
     "edge.start_run": (
-        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None},
-        ("contract", "manifest", "sink", "clock"),
+        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None,
+                 "ext": None},
+        ("contract", "manifest", "sink", "clock", "ext"),
     ),
     "edge.open_edge": (
-        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False},
-        ("edge", "sink", "clock"),
+        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False,
+                 "ext": None},
+        ("edge", "sink", "clock", "ext"),
     ),
     "contract.sign_contract": (lambda: {"contract": {}, "key": _KEY}, ("key",)),
     "contract.verify_contract": (

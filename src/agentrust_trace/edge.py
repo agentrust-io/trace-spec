@@ -327,9 +327,15 @@ class EdgeChain:
                 self._ended = True
             return signed
 
-    def heartbeat(self, peers: Mapping[str, str]) -> dict[str, Any]:
-        """Record the tips this edge has seen from its peers."""
-        return self.append("heartbeat", {"peers": dict(peers)})
+    def heartbeat(
+        self, peers: Mapping[str, str], ext: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Record the tips this edge has seen from its peers, and any *ext*
+        values the edge states about itself (labelled ``asserted``)."""
+        body: dict[str, Any] = {"peers": dict(peers)}
+        if ext:
+            body["ext"] = dict(ext)
+        return self.append("heartbeat", body, provenance=_asserted(ext))
 
 
 def start_run(
@@ -339,19 +345,55 @@ def start_run(
     manifest: str | None = None,
     sink: Sink | None = None,
     clock: Callable[[], int] | None = None,
+    ext: Mapping[str, Any] | None = None,
 ) -> EdgeChain:
     """Open a run: the wrapper's chain, holding the run_start block.
 
     *contract* and *manifest* are the digests the run is bound to. The run's id,
-    which every other edge needs, is ``chain.run_id`` afterwards.
+    which every other edge needs, is ``chain.run_id`` afterwards. *ext* holds
+    what the wrapper states about itself, such as ``{"attestation": "none"}``,
+    labelled ``asserted``.
     """
     chain = EdgeChain("wrapper", key, run_id=None, sink=sink, clock=clock)
     # Only None means "not bound": any other value is checked by the schema, so a
     # run can never start silently unbound to a contract it was given.
     bound = (("contract", contract), ("manifest", manifest))
-    body = {name: value for name, value in bound if value is not None}
-    chain.append("run_start", body)
+    body: dict[str, Any] = {name: value for name, value in bound if value is not None}
+    ext = _ext(ext)
+    if ext:
+        body["ext"] = ext
+    chain.append("run_start", body, provenance=_asserted(ext))
     return chain
+
+
+#: The ``ext`` member in which an edge states its attestation: ``none`` (keys
+#: made on this machine for the run, nothing attested), ``software-only``, or a
+#: platform such as ``tpm`` or ``sev-snp``. The edge's statement, not a proof.
+ATTESTATION = "attestation"
+
+
+def _ext(ext: Any) -> dict[str, Any] | None:
+    """*ext* checked early: a mapping of short names to booleans, non-negative
+    integers or strings. The schema checks each string when a block is signed."""
+    if ext is None:
+        return None
+    if not isinstance(ext, Mapping):
+        raise ValueError("ext must be a mapping")
+    for name, value in ext.items():
+        if not isinstance(name, str) or not 0 < len(name) <= 64:
+            raise ValueError("ext names must be strings of 1 to 64 characters")
+        if isinstance(value, bool) or isinstance(value, str):
+            continue
+        if not isinstance(value, int) or not 0 <= value <= _MAX_SAFE:
+            raise ValueError(f"ext.{name} must be a boolean, a count or an identifier")
+    return dict(ext) or None
+
+
+def _asserted(ext: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """Provenance for an edge's statements about itself: each one ``asserted``."""
+    if not ext:
+        return None
+    return {"/body/ext/" + k.replace("~", "~0").replace("/", "~1"): "asserted" for k in ext}
 
 
 class JsonlSink:
@@ -437,6 +479,7 @@ class LiveEdge:
         every_blocks: int = HEARTBEAT_EVERY_BLOCKS,
         tips: TipBoard | None = None,
         timer: bool = True,
+        ext: Mapping[str, Any] | None = None,
     ) -> None:
         if not isinstance(chain, EdgeChain):
             raise ValueError("chain must be an EdgeChain")
@@ -446,6 +489,8 @@ class LiveEdge:
         if tips is not None and not isinstance(tips, TipBoard):
             raise ValueError("tips must be a TipBoard or None")
         self.chain = chain
+        # What the edge states about itself, carried by every heartbeat.
+        self._ext = _ext(ext)
         self._every_seconds = every_seconds
         self._every_blocks = every_blocks
         self._tips = tips
@@ -507,7 +552,7 @@ class LiveEdge:
         self.beat()
 
     def _beat(self) -> dict[str, Any]:
-        block = self.chain.heartbeat(self.peers())
+        block = self.chain.heartbeat(self.peers(), self._ext)
         self._since_beat = 0
         self._last = time.monotonic()
         self._publish()
@@ -541,10 +586,12 @@ def open_edge(
     sink: Sink | None = None,
     clock: Callable[[], int] | None = None,
     timer: bool = True,
+    ext: Mapping[str, Any] | None = None,
 ) -> LiveEdge:
     """The live chain of *edge* in the run the wrapper described in *run*: blocks
     to ``run.blocks`` (or *sink*), heartbeats on its settings, tips shared in
-    ``run.tips``."""
+    ``run.tips``. Every heartbeat carries *ext*, what the edge states about
+    itself (such as its attestation), labelled ``asserted``."""
     if not isinstance(run, RunContext):
         raise ValueError("run must be a RunContext")
     chain = EdgeChain(
@@ -560,6 +607,7 @@ def open_edge(
         every_blocks=run.every_blocks,
         tips=TipBoard(run.tips) if run.tips is not None else None,
         timer=timer,
+        ext=ext,
     )
 
 
