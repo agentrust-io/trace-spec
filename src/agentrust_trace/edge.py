@@ -531,6 +531,13 @@ class LiveEdge:
                     self._beat()
             return block
 
+    def update_ext(self, values: Mapping[str, Any]) -> None:
+        """Change what the edge states about itself from the next heartbeat on
+        (such as the policy bundle after a reload). Checked as ``ext`` is."""
+        merged = _ext({**(self._ext or {}), **(_ext(values) or {})})
+        with self._lock:
+            self._ext = merged
+
     def beat(self) -> dict[str, Any] | None:
         """Write a heartbeat now. None once the chain has ended."""
         with self._lock:

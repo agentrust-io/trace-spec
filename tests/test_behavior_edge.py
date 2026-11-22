@@ -680,3 +680,18 @@ def test_an_edge_cannot_state_free_text(tmp_path: pathlib.Path) -> None:
                           ext={edge.ATTESTATION: "trust me, it is attested"})
     with pytest.raises(ValueError):
         live.beat()
+
+
+def test_what_an_edge_states_can_change_from_the_next_heartbeat(tmp_path: pathlib.Path) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    first_bundle = {edge.ATTESTATION: "software-only", "policy_bundle": "sha256:" + "a" * 64}
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False, ext=first_bundle)
+    live.beat()
+    live.update_ext({"policy_bundle": "sha256:" + "b" * 64})
+    live.beat()
+    first, second = (b["body"]["ext"] for b in blocks)
+    assert first == {"attestation": "software-only", "policy_bundle": "sha256:" + "a" * 64}
+    assert second == {"attestation": "software-only", "policy_bundle": "sha256:" + "b" * 64}
+    with pytest.raises(ValueError):
+        live.update_ext({"policy_bundle": 1.5})
