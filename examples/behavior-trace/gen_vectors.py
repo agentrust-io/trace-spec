@@ -180,7 +180,7 @@ def run_every_kind() -> list[dict[str, Any]]:
     """Every kind, with a full body, in one run."""
     return [
         {"label": "W0", "edge": "wrapper", "kind": "run_start",
-         "body": {"contract": TASK, "manifest": OTHER_RUN}},
+         "body": {"contract": TASK, "manifest": OTHER_RUN, "command": c(29)}},
         {"label": "M0", "edge": "model-gateway", "kind": "model_call", "parents": ["W0"],
          "body": {"model": MODEL, "request": c(20), "response": c(21),
                   "requested_tools": [{"tool": "fs.read", "args": c(22)}],
@@ -399,6 +399,9 @@ def vectors() -> list[tuple[str, str, list[dict[str, Any]], str, list[str]]]:
          build(tweak(run_a(), "C0", body={"tool": "search", "args": c(3), "decision": "allow",
                                          "ext": {'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': True}})),
          "verified", []),
+        ("52-command-not-a-commitment", "run_start carries the agent's command in clear.",
+         build(tweak(run_a(), "W0", body={"command": "claude -p 'summarise the customer file'"})),
+         "rejected", ["schema_invalid"]),
     ]
 
 

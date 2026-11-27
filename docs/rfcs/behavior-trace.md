@@ -60,7 +60,7 @@ Every body is closed: a member not listed is a schema failure. Every body may al
 
 | Kind | Required | Optional |
 |---|---|---|
-| `run_start` | | `contract` (digest), `manifest` (digest) |
+| `run_start` | | `contract` (digest), `manifest` (digest), `command` (commitment to the JSON array of the agent's arguments) |
 | `model_call` | `model` (identifier, as the provider states it), `request`, `response` (commitments) | `requested_tools` (list of `{tool, args}`), `usage` (`input_tokens`, `output_tokens`) |
 | `tool_call` | `tool`, `args` (commitment), `decision` | `server`, `rule` |
 | `tool_result` | `tool`, `status` (`ok`, `error`) | `result` (commitment) |

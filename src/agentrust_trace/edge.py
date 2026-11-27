@@ -346,10 +346,12 @@ def start_run(
     sink: Sink | None = None,
     clock: Callable[[], int] | None = None,
     ext: Mapping[str, Any] | None = None,
+    command: str | None = None,
 ) -> EdgeChain:
     """Open a run: the wrapper's chain, holding the run_start block.
 
-    *contract* and *manifest* are the digests the run is bound to. The run's id,
+    *contract* and *manifest* are the digests the run is bound to; *command* is a
+    commitment to the agent's arguments (``Committer.json(argv)``). The run's id,
     which every other edge needs, is ``chain.run_id`` afterwards. *ext* holds
     what the wrapper states about itself, such as ``{"attestation": "none"}``,
     labelled ``asserted``.
@@ -357,7 +359,7 @@ def start_run(
     chain = EdgeChain("wrapper", key, run_id=None, sink=sink, clock=clock)
     # Only None means "not bound": any other value is checked by the schema, so a
     # run can never start silently unbound to a contract it was given.
-    bound = (("contract", contract), ("manifest", manifest))
+    bound = (("contract", contract), ("manifest", manifest), ("command", command))
     body: dict[str, Any] = {name: value for name, value in bound if value is not None}
     ext = _ext(ext)
     if ext:

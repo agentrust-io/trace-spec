@@ -255,8 +255,8 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
     ),
     "edge.start_run": (
         lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None,
-                 "ext": None},
-        ("contract", "manifest", "sink", "clock", "ext"),
+                 "ext": None, "command": None},
+        ("contract", "manifest", "sink", "clock", "ext", "command"),
     ),
     "edge.open_edge": (
         lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False,
