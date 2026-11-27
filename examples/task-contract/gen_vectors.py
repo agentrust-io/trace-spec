@@ -60,6 +60,7 @@ def full() -> dict[str, Any]:
     return {
         "v": PROFILE,
         "requester": {"id": "spiffe://example.org/user/alice", "key": bt._jwk(REQUESTER)},
+        "name": "Book a trip to Lisbon",
         "manifest": MANIFEST,
         "intent_ref": "sha256:" + "e" * 64,
         "task": {"statement_commitment": STATEMENT},
@@ -187,6 +188,7 @@ def vectors() -> list[Vector]:
                resigned("signals/budget_percents", [50, 150])),
         schema("34-schema-loop-repeats-one", "a loop of one call is no loop",
                resigned("signals/loop_repeats", 1)),
+        schema("35-schema-name-empty", "the run's name is empty", resigned("name", "")),
         ("15-signature-body-changed", "the task changed after signing",
          changed(good, "task/statement_commitment", "sha256:" + "0" * 64), run, None,
          "rejected", ["contract_signature_invalid"]),

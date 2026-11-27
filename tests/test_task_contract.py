@@ -31,7 +31,7 @@ def _load(path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_all_vectors_were_found() -> None:
-    assert len(VECTORS) == 34
+    assert len(VECTORS) == 35
 
 
 @pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
@@ -161,3 +161,26 @@ def test_a_deeply_nested_contract_is_a_code() -> None:
     for _ in range(100_000):
         deep = [deep]
     assert verify_contract({"v": deep})["codes"] == ["contract_schema_invalid"]
+
+
+@pytest.mark.parametrize("name", ["Weather in Tokyo", "x" * 200, "日本の天気"])
+def test_a_contract_may_carry_a_name_the_requester_chose(name: str) -> None:
+    requester = Ed25519PrivateKey.generate()
+    named = {**_contract(requester, {"wrapper": requester}), "name": name}
+    contract = sign_contract(named, requester)
+    assert verify_contract(contract, trusted_requesters=[key_to_jwk(requester)]) == {
+        "classification": "verified", "codes": [],
+    }
+    # Signed with the rest: changing it breaks the signature.
+    changed = {**contract, "name": name + "!"} if len(name) < 200 else {**contract, "name": "other"}
+    assert verify_contract(changed, trusted_requesters=[key_to_jwk(requester)])["codes"] != []
+
+
+@pytest.mark.parametrize("name", ["", "x" * 201, 7, None])
+def test_a_name_outside_its_bounds_is_refused(name: Any) -> None:
+    requester = Ed25519PrivateKey.generate()
+    named = {**_contract(requester, {"wrapper": requester}), "name": name}
+    contract = sign_contract(named, requester)
+    assert verify_contract(contract, trusted_requesters=[key_to_jwk(requester)]) == {
+        "classification": "rejected", "codes": ["contract_schema_invalid"],
+    }

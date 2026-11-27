@@ -38,6 +38,12 @@
     "manifest": {
       "$ref": "#/$defs/digest"
     },
+    "name": {
+      "description": "A name for the run, chosen by the requester. Free text, signed with the contract; it states nothing about the task.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "intent_ref": {
       "$ref": "#/$defs/digest"
     },

@@ -40,6 +40,7 @@ A task contract answers those three before the run starts. The requester signs i
 | `v` | The profile string above. Required. |
 | `requester` | Required. `id` names the requester as their credential does (1 to 256 printable ASCII characters); `key` is their Ed25519 public JWK. |
 | `manifest` | Optional. Digest of the agent manifest the run must name. |
+| `name` | Optional. A name for the run the requester chose, 1 to 200 characters. Signed with the contract, so it is the requester's; it states nothing checkable about the task. |
 | `intent_ref` | Optional. Digest of the manifest's issuer-signed intent. The contract refers to it; it does not repeat it. |
 | `task` | Required. `statement_commitment` is `"sha256:" + hex(SHA-256(salt ‖ UTF-8 statement))` with a 32-byte salt the requester keeps, so the task can be shown later without being readable now. |
 | `scope` | Optional. `tools` and `models`: the names, as identifiers in the block format, the run may use. An absent list is no restriction; an empty list allows nothing. |

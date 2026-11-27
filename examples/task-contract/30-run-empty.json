@@ -10,6 +10,7 @@
         "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
       }
     },
+    "name": "Book a trip to Lisbon",
     "manifest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "intent_ref": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     "task": {
@@ -84,7 +85,7 @@
     "sig": {
       "alg": "Ed25519",
       "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
-      "value": "PRND1u2YmhrSXDRPvlwv8EJiqbGt50YLQ5wMyDH5nYs2JayYaePp7TctxCSKLK8Rld4oDckN6AL9-dlIC8onCA"
+      "value": "vwOux3WGL9qgfb3TbFJ8gbtIvcVXdutJqbkMYC4tbyWHN4Qn4jUN0fli6Dp83ejGIK_1AgmYhKZxvZG6pM8lAg"
     }
   },
   "blocks": [],
