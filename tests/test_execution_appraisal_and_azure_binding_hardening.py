@@ -133,11 +133,15 @@ def _build_pe_image(
     section_data: bytes = b"\x90" * 64,
     cert_bytes: bytes = b"",
     directories: int = 16,
+    optional_size: int | None = None,
+    entry4_bytes: bytes | None = None,
 ) -> tuple[bytes, str]:
     pe = 0x40
     opt = pe + 24
-    optional_size = 240 if magic == 0x20B else 224
-    datadir = opt + (112 if magic == 0x20B else 96)
+    data_dir_offset = 112 if magic == 0x20B else 96
+    if optional_size is None:
+        optional_size = 240 if magic == 0x20B else 224
+    datadir = opt + data_dir_offset
     checksum = opt + 64
     cert_entry = datadir + 8 * 4
     table = opt + optional_size
@@ -161,15 +165,24 @@ def _build_pe_image(
     struct.pack_into("<II", buf, cert_entry, cert_offset, cert_size)
     buf[table : table + 6] = b".text\x00"
     struct.pack_into("<II", buf, table + 16, section_size, section_offset)
+    if entry4_bytes is not None:
+        buf[cert_entry : cert_entry + len(entry4_bytes)] = entry4_bytes
     buf[section_offset : section_offset + section_size] = section_data
     if cert_bytes:
         buf[cert_offset : cert_offset + cert_size] = cert_bytes
 
+    has_cert_directory = 5 <= directories <= 16
+    hashed_end = len(buf) - cert_size if has_cert_directory and cert_offset else len(buf)
     expected = hashlib.sha256()
     expected.update(buf[:checksum])
-    expected.update(buf[checksum + 4 : cert_entry])
-    expected.update(buf[cert_entry + 8 : headers_size])
+    if has_cert_directory:
+        expected.update(buf[checksum + 4 : cert_entry])
+        expected.update(buf[cert_entry + 8 : headers_size])
+    else:
+        expected.update(buf[checksum + 4 : headers_size])
     expected.update(section_data)
+    if hashed_end > section_offset + section_size:
+        expected.update(buf[section_offset + section_size : hashed_end])
     return bytes(buf), expected.hexdigest()
 
 
@@ -481,27 +494,58 @@ def test_authenticode_sha256_rejects_overlapping_or_out_of_bounds_sections() -> 
 
 
 @pytest.mark.parametrize("magic", [0x10B, 0x20B], ids=["pe32", "pe32plus"])
-def test_authenticode_sha256_requires_five_to_sixteen_declared_directories(magic: int) -> None:
-    for directories in (5, 16):
+def test_authenticode_sha256_accepts_zero_to_sixteen_declared_directories(magic: int) -> None:
+    for directories in (0, 4, 5, 16):
         image, expected = _build_pe_image(
             magic=magic, cert_bytes=b"CERT" * 8, directories=directories
         )
         assert x.authenticode_sha256(image) == expected
 
-    # With fewer than five directories the bytes at directory 4 are not a certificate
-    # table, however much they look like one; above 16 the count is not a valid header.
-    for directories in (0, 4, 17, 0xFFFFFFFF):
+    for directories in (17, 0xFFFFFFFF):
         image, _ = _build_pe_image(magic=magic, cert_bytes=b"CERT" * 8, directories=directories)
         with pytest.raises(ValueError, match="^malformed PE image$"):
             x.authenticode_sha256(image)
+
+
+def test_authenticode_sha256_accepts_shortened_pe32plus_optional_header() -> None:
+    image, expected = _build_pe_image(
+        magic=0x20B,
+        directories=4,
+        optional_size=112 + 4 * 8,
+        cert_bytes=b"CERT" * 8,
+    )
+    assert struct.unpack_from("<H", image, 0x40 + 20)[0] == 144
+    assert x.authenticode_sha256(image) == expected
+
+
+def test_authenticode_sha256_hashes_bytes_past_declared_directory_count() -> None:
+    entry4 = 0x40 + 24 + 112 + 4 * 8
+    image_a, expected_a = _build_pe_image(
+        magic=0x20B,
+        directories=4,
+        cert_bytes=b"CERT" * 8,
+        entry4_bytes=struct.pack("<II", 513, 16),
+    )
+    image_b, expected_b = _build_pe_image(
+        magic=0x20B,
+        directories=4,
+        cert_bytes=b"CERT" * 8,
+        entry4_bytes=struct.pack("<II", 1024, 32),
+    )
+    assert image_a[entry4 : entry4 + 8] != image_b[entry4 : entry4 + 8]
+    digest_a = x.authenticode_sha256(image_a)
+    digest_b = x.authenticode_sha256(image_b)
+    assert digest_a == expected_a
+    assert digest_b == expected_b
+    assert digest_a != digest_b
 
 
 @pytest.mark.parametrize(
     "case",
     [
         "bad_mz",
-        "fewer_than_5_directories",
         "more_than_16_directories",
+        "directories_exceed_optional_header",
         "table_past_headers",
         "headers_past_eof",
         "cert_in_headers",
@@ -528,7 +572,6 @@ def test_authenticode_sha256_rejects_each_bounds_clause_alone(case: str) -> None
     if case == "unaligned_cert_offset":
         base = unaligned
     elif case in (
-        "fewer_than_5_directories",
         "more_than_16_directories",
         "cert_past_eof",
         "cert_before_eof",
@@ -540,10 +583,11 @@ def test_authenticode_sha256_rejects_each_bounds_clause_alone(case: str) -> None
     image = bytearray(base)
     if case == "bad_mz":
         image[0:2] = b"ZM"
-    elif case == "fewer_than_5_directories":
-        struct.pack_into("<I", image, opt + 108, 4)
     elif case == "more_than_16_directories":
         struct.pack_into("<I", image, opt + 108, 17)
+    elif case == "directories_exceed_optional_header":
+        struct.pack_into("<H", image, 0x40 + 20, 144)
+        struct.pack_into("<I", image, opt + 108, 5)
     elif case == "table_past_headers":
         struct.pack_into("<H", image, 0x40 + 6, 5)
     elif case == "headers_past_eof":
