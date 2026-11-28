@@ -623,31 +623,36 @@ def authenticode_sha256(image: bytes) -> str:
         magic = struct.unpack_from("<H", image, opt)[0]
         if magic not in (0x10B, 0x20B):
             raise ValueError("malformed PE image")
-        datadir = opt + (112 if magic == 0x20B else 96)
-        # NumberOfRvaAndSizes sits just before the data directories; the certificate
-        # table is directory 4, so an image must declare at least five and at most 16.
-        directories = struct.unpack_from("<I", image, datadir - 4)[0]
-        if directories < 5 or directories > 16:
-            raise ValueError("malformed PE image")
+        data_dir_offset = 112 if magic == 0x20B else 96
         checksum = opt + 64
-        cert_entry = datadir + 8 * 4
         headers_size = struct.unpack_from("<I", image, opt + 60)[0]
-        cert_offset, cert_size = struct.unpack_from("<II", image, cert_entry)
         table = opt + optional_size
         if (
-            cert_entry + 8 > table
-            or table + 40 * sections > headers_size
+            optional_size < data_dir_offset
+            or table > headers_size
+            or table > len(image)
             or headers_size > len(image)
         ):
             raise ValueError("malformed PE image")
-        if (cert_offset == 0) != (cert_size == 0) or (
+        datadir = opt + data_dir_offset
+        directories = struct.unpack_from("<I", image, datadir - 4)[0]
+        if not 0 <= directories <= 16 or optional_size < data_dir_offset + directories * 8:
+            raise ValueError("malformed PE image")
+        cert_entry = datadir + 8 * 4
+        cert_offset = 0
+        cert_size = 0
+        if directories >= 5:
+            cert_offset, cert_size = struct.unpack_from("<II", image, cert_entry)
+        if table + 40 * sections > headers_size:
+            raise ValueError("malformed PE image")
+        if directories >= 5 and ((cert_offset == 0) != (cert_size == 0) or (
             cert_offset
             and (
                 cert_offset % 8 != 0
                 or cert_offset < headers_size
                 or cert_offset + cert_size != len(image)
             )
-        ):
+        )):
             raise ValueError("malformed PE image")
         raw = []
         for i in range(sections):
@@ -659,8 +664,11 @@ def authenticode_sha256(image: bytes) -> str:
     end = len(image) - (cert_size if cert_offset else 0)
     digest = hashlib.sha256()
     digest.update(image[:checksum])
-    digest.update(image[checksum + 4 : cert_entry])
-    digest.update(image[cert_entry + 8 : headers_size])
+    if directories >= 5:
+        digest.update(image[checksum + 4 : cert_entry])
+        digest.update(image[cert_entry + 8 : headers_size])
+    else:
+        digest.update(image[checksum + 4 : headers_size])
     hashed = headers_size
     for pointer, size in sorted(raw):
         if pointer < hashed or pointer + size > end:
