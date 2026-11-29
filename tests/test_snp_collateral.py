@@ -441,6 +441,274 @@ def test_appraise_collateral_rejects_vcek_with_negative_or_non_minimal_der_tcb(
         s.appraise_collateral(_pkt(b"\x02\x01\x80", 128), pol, now=NOW)
 
 
+@pytest.mark.parametrize(
+    ("change", "expected_reason"),
+    [
+        ("vcek_issuer_as_integer", "platform_evidence_format"),
+        ("vcek_issuer_as_bit_string", "platform_evidence_format"),
+        ("ask_subject_as_integer", "platform_evidence_format"),
+        ("ask_subject_as_bit_string", "platform_evidence_format"),
+        ("ask_issuer_as_integer", "platform_evidence_format"),
+        ("ask_issuer_as_bit_string", "platform_evidence_format"),
+        ("ark_subject_as_integer", "product_chain"),
+        ("ark_subject_as_bit_string", "product_chain"),
+        ("crl_issuer_as_integer", "crl_format"),
+        ("crl_issuer_as_bit_string", "crl_format"),
+        ("vcek_version_1", "platform_evidence_format"),
+        ("vcek_version_3", "platform_evidence_format"),
+        ("ask_version_1", "platform_evidence_format"),
+        ("ask_version_3", "platform_evidence_format"),
+        ("crl_version_0", "crl_format"),
+        ("crl_version_2", "crl_format"),
+        ("crl_this_update_in_year_0", "crl_format"),
+        ("crl_next_update_in_year_0", "crl_format"),
+        ("ask_serial_negative", "platform_evidence_format"),
+        # The same at the parent commit, and held here so that they stay the same.
+        ("ask_subject_as_integer_under_an_unknown_product", "vcek_product"),
+        ("ask_issuer_as_integer_under_a_subject_for_another_product", "product_chain"),
+        ("ask_subject_with_two_common_names", "certificate_common_name"),
+        ("crl_next_update_in_year_0_signed_by_another_key", "crl_signature"),
+        ("crl_this_update_in_year_0_without_next_update", "crl_stale"),
+        ("ask_serial_negative_signed_by_another_key", "product_chain"),
+        ("ark_of_another_product_line_subject_as_integer", None),
+        ("vcek_subject_as_integer_signed_again", None),
+        ("ark_issuer_as_integer", None),
+    ],
+)
+def test_appraise_collateral_denies_a_certificate_or_crl_the_library_cannot_read(
+    monkeypatch: pytest.MonkeyPatch, change: str, expected_reason: str | None
+) -> None:
+    """A valid synthetic chain is changed, and the appraisal must answer, not raise.
+
+    A name: the tag of its common name's value becomes INTEGER or BIT STRING. The certificate or
+    CRL still loads, and the library raises only when the name is read, ValueError for the first
+    and TypeError for the second. A version: the number becomes one next to the valid one, which
+    the library refuses on load with x509.InvalidVersion, not a ValueError. An update time in
+    year 0000 loads and raises ValueError when asked for, and so does the lookup of a negative
+    serial number: both in a CRL or a certificate the pinned ARK signed.
+
+    The cases after the comment come out the same at the parent commit, three of them with a
+    result. They are here so that the reason or the result does not move.
+    """
+    import sys
+    import warnings
+    from types import ModuleType
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID, ObjectIdentifier
+
+    milan, _ = packets()
+    report = base64.b64decode(milan["hcl_b64"])[32 : 32 + 1184]
+
+    wcm_mod = ModuleType("wcm")
+    certs_mod = ModuleType("wcm._certificates")
+    snp_mod = ModuleType("wcm.snp")
+    certs_mod.load_pem_certificate = (  # type: ignore[attr-defined]
+        lambda pem, **kw: x509.load_pem_x509_certificate(pem)
+    )
+    snp_mod.extract_snp_report_from_hcl = (  # type: ignore[attr-defined]
+        lambda hcl: hcl[32 : 32 + 1184]
+    )
+    monkeypatch.setitem(sys.modules, "wcm", wcm_mod)
+    monkeypatch.setitem(sys.modules, "wcm._certificates", certs_mod)
+    monkeypatch.setitem(sys.modules, "wcm.snp", snp_mod)
+
+    ark_key = ec.generate_private_key(ec.SECP384R1())
+    ask_key = ec.generate_private_key(ec.SECP384R1())
+    vcek_key = ec.generate_private_key(ec.SECP384R1())
+    other_key = ec.generate_private_key(ec.SECP384R1())
+    vcek_extensions = {
+        s._VCEK_OIDS["bootloader"]: b"\x02\x01\x04",
+        s._VCEK_OIDS["tee"]: b"\x02\x01\x00",
+        s._VCEK_OIDS["snp"]: b"\x02\x01\x18",
+        s._VCEK_OIDS["microcode"]: b"\x02\x02\x00\xdb",
+        s._HWID_OID: report[s._CHIP_ID : s._CHIP_ID + 64],
+    }
+
+    def name(*common_names: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn) for cn in common_names])
+
+    def certificate(
+        subject: x509.Name,
+        issuer: x509.Name,
+        key: ec.EllipticCurvePrivateKey,
+        signer: ec.EllipticCurvePrivateKey,
+        extensions: dict[str, bytes] | None = None,
+    ) -> x509.Certificate:
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(2)
+            .not_valid_before(NOW - timedelta(days=1))
+            .not_valid_after(NOW + timedelta(days=30))
+        )
+        for oid, value in (extensions or {}).items():
+            builder = builder.add_extension(
+                x509.UnrecognizedExtension(ObjectIdentifier(oid), value), critical=False
+            )
+        return builder.sign(signer, hashes.SHA384())
+
+    def revocation_list(
+        this_update: datetime = NOW - timedelta(hours=1),
+        next_update: datetime = NOW + timedelta(days=7),
+    ) -> x509.CertificateRevocationList:
+        return (
+            x509.CertificateRevocationListBuilder()
+            .issuer_name(name("ARK-Milan"))
+            .last_update(this_update)
+            .next_update(next_update)
+            .sign(ark_key, hashes.SHA384())
+        )
+
+    def tlv(tag: int, content: bytes) -> bytes:
+        size = len(content)
+        if size < 0x80:
+            length = bytes([size])
+        elif size < 0x100:
+            length = bytes([0x81, size])
+        else:
+            length = bytes([0x82, size >> 8, size & 0xFF])
+        return bytes([tag]) + length + content
+
+    def signed_again(
+        der: bytes, signed: bytes, old: bytes, new: bytes, signer: ec.EllipticCurvePrivateKey
+    ) -> bytes:
+        """The certificate or CRL with `old` replaced by `new` in its signed part, signed again."""
+        assert signed.count(old) == 1
+        header = 2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F)
+        changed = tlv(0x30, signed[header:].replace(old, new))
+        rest = der[der.index(signed) + len(signed) :]
+        algorithm = rest[: 2 + rest[1]]
+        signature = signer.sign(changed, ec.ECDSA(hashes.SHA384()))
+        return tlv(0x30, changed + algorithm + tlv(0x03, b"\x00" + signature))
+
+    def with_byte(der: bytes, index: int, value: int) -> bytes:
+        return der[:index] + bytes([value]) + der[index + 1 :]
+
+    def with_name_tag(der: bytes, common_name: str, tag: int, last: bool = False) -> bytes:
+        """The tag of one common name's value changed. The value is a UTF8String, tag 0x0c."""
+        value = b"\x0c" + bytes([len(common_name)]) + common_name.encode()
+        assert der.count(value) == (2 if last else 1)
+        return with_byte(der, der.rindex(value), tag)
+
+    def with_version(der: bytes, signed: bytes, number: int) -> bytes:
+        """The version is the signed part's first field, inside a [0] wrapper in a certificate."""
+        start = der.index(signed) + (2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F))
+        return with_byte(der, start + (4 if der[start] == 0xA0 else 2), number)
+
+    encoding = serialization.Encoding.DER
+    ark = certificate(name("ARK-Milan"), name("ARK-Milan"), ark_key, ark_key)
+    ask = certificate(name("SEV-Milan"), name("ARK-Milan"), ask_key, ark_key)
+    vcek = certificate(name("SEV-VCEK"), name("SEV-Milan"), vcek_key, ask_key, vcek_extensions)
+    crl = revocation_list()
+    built = {"ark": ark, "ask": ask, "vcek": vcek}
+    parts = {part: made.public_bytes(encoding) for part, made in built.items()}
+    parts["crl"] = crl.public_bytes(encoding)
+    other_arks: dict[str, x509.Certificate] = {}
+
+    def appraise() -> dict[str, object]:
+        def pem(certificate_der: bytes) -> str:
+            body = base64.encodebytes(certificate_der).decode("ascii")
+            return f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n"
+
+        pol = s.CollateralPolicy(
+            floors={"Milan": FLOOR},
+            arks={"Milan": x509.load_der_x509_certificate(parts["ark"]), **other_arks},
+            crls={"Milan": parts["crl"]},
+        )
+        pkt = {
+            "hcl_b64": milan["hcl_b64"],
+            "vcek_pem": pem(parts["vcek"]),
+            "intermediates_pem": [pem(parts["ask"])],
+        }
+        with warnings.catch_warnings():
+            # The library warns when it loads a certificate whose serial number is not positive.
+            warnings.simplefilter("ignore")
+            return s.appraise_collateral(pkt, pol, now=NOW)
+
+    assert appraise()["product"] == "Milan"
+
+    tags = {"as_integer": 0x02, "as_bit_string": 0x03}
+    in_2050 = datetime(2050, 1, 1, tzinfo=UTC)
+    # From 2050 on the library writes a time as GeneralizedTime, tag 0x18, year in four digits.
+    year_2050, year_0 = b"\x18\x0f2050", b"\x18\x0f0000"
+    if change == "ask_subject_as_integer_under_an_unknown_product":
+        turin = certificate(name("SEV-VCEK"), name("SEV-Turin"), vcek_key, ask_key, vcek_extensions)
+        parts["vcek"] = turin.public_bytes(encoding)
+        parts["ask"] = with_name_tag(parts["ask"], "SEV-Milan", 0x02)
+    elif change == "ask_issuer_as_integer_under_a_subject_for_another_product":
+        genoa = certificate(name("SEV-Genoa"), name("ARK-Milan"), ask_key, ark_key)
+        parts["ask"] = with_name_tag(genoa.public_bytes(encoding), "ARK-Milan", 0x02)
+    elif change == "ask_subject_with_two_common_names":
+        two = certificate(name("SEV-Milan", "second"), name("ARK-Milan"), ask_key, ark_key)
+        parts["ask"] = two.public_bytes(encoding)
+    elif change == "ark_of_another_product_line_subject_as_integer":
+        genoa_ark = certificate(name("ARK-Genoa"), name("ARK-Genoa"), ark_key, ark_key)
+        unreadable = with_name_tag(genoa_ark.public_bytes(encoding), "ARK-Genoa", 0x02, last=True)
+        other_arks["Genoa"] = x509.load_der_x509_certificate(unreadable)
+    elif change == "vcek_subject_as_integer_signed_again":
+        # The function does not read the VCEK's subject, so one it could not read changes nothing.
+        readable, unreadable = b"\x0c\x08SEV-VCEK", b"\x02\x08SEV-VCEK"
+        parts["vcek"] = signed_again(
+            parts["vcek"], vcek.tbs_certificate_bytes, readable, unreadable, ask_key
+        )
+    elif change == "crl_this_update_in_year_0":
+        made = revocation_list(this_update=in_2050, next_update=in_2050.replace(2051))
+        parts["crl"] = signed_again(
+            made.public_bytes(encoding), made.tbs_certlist_bytes, year_2050, year_0, ark_key
+        )
+    elif change.startswith("crl_next_update_in_year_0"):
+        made = revocation_list(next_update=in_2050)
+        signer = other_key if change.endswith("_signed_by_another_key") else ark_key
+        parts["crl"] = signed_again(
+            made.public_bytes(encoding), made.tbs_certlist_bytes, year_2050, year_0, signer
+        )
+    elif change == "crl_this_update_in_year_0_without_next_update":
+        # With no nextUpdate the CRL is stale before thisUpdate is asked for.
+        made = revocation_list(this_update=in_2050, next_update=in_2050.replace(2051))
+        both = year_2050 + b"0101000000Z" + b"\x18\x0f20510101000000Z"
+        parts["crl"] = signed_again(
+            made.public_bytes(encoding),
+            made.tbs_certlist_bytes,
+            both,
+            year_0 + b"0101000000Z",
+            ark_key,
+        )
+    elif change.startswith("ask_serial_negative"):
+        # [0] { INTEGER 2 } is the version and the INTEGER after it the serial number: 2 becomes -2.
+        positive, negative = bytes.fromhex("a003020102020102"), bytes.fromhex("a0030201020201fe")
+        signer = other_key if change.endswith("_signed_by_another_key") else ark_key
+        parts["ask"] = signed_again(
+            parts["ask"], ask.tbs_certificate_bytes, positive, negative, signer
+        )
+    elif change == "ark_issuer_as_integer":
+        # The function does not read the pinned ARK's issuer. Its validity follows it, which
+        # tells it from the subject, the same name; the ARK is signed again by its own key.
+        readable, unreadable = b"\x0c\x09ARK-Milan\x30\x1e", b"\x02\x09ARK-Milan\x30\x1e"
+        parts["ark"] = signed_again(
+            parts["ark"], ark.tbs_certificate_bytes, readable, unreadable, ark_key
+        )
+    else:
+        part, field, how = change.split("_", 2)
+        if field == "version":
+            signed = crl.tbs_certlist_bytes if part == "crl" else built[part].tbs_certificate_bytes
+            parts[part] = with_version(parts[part], signed, int(how))
+        else:
+            # The issuer comes before the subject; the self-signed ARK carries one name twice.
+            names_the_ask = (part, field) in {("vcek", "issuer"), ("ask", "subject")}
+            holder = "SEV-Milan" if names_the_ask else "ARK-Milan"
+            parts[part] = with_name_tag(parts[part], holder, tags[how], last=part == "ark")
+
+    if expected_reason is None:
+        assert appraise()["product"] == "Milan"
+    else:
+        with pytest.raises(s.CollateralDenied, match=f"^{expected_reason}$"):
+            appraise()
+
+
 def test_tcb_component_validates_appraisal_packet_and_identifiers():
     milan, _ = packets()
     valid_appraisal = {
@@ -687,3 +955,276 @@ def test_tcb_component_rejects_zero_or_overflow_now_and_wrong_profile(
             authority="https://verifier.example.test",
             now=bad_now,
         )
+
+
+# What the signature check cannot verify, as (issuer key kind, part of the chain, defect, reason).
+# A signature defect names the certificate or CRL that carries the signature. A key defect names
+# the issuer certificate whose own key it is: the ASK for the VCEK, the ARK for the ASK.
+_SIGNED_PARTS = (("vcek", "product_chain"), ("ask", "product_chain"), ("crl", "crl_signature"))
+_UNVERIFIABLE = (
+    [
+        (issuer_keys, part, defect, reason)
+        for issuer_keys in ("ec", "rsa")
+        for part, reason in _SIGNED_PARTS
+        for defect in (
+            "ed25519_signature",
+            "ed448_signature",
+            "unknown_signature_algorithm",
+            "id_alg_unsigned_identifier",
+        )
+    ]
+    + [
+        ("rsa", part, defect, reason)
+        for part, reason in _SIGNED_PARTS
+        for defect in ("pss_unknown_mask_function", "pss_unknown_mask_hash")
+    ]
+    + [("rsa", part, "pss_outer_parameters_absent", "product_chain") for part in ("vcek", "ask")]
+    + [
+        (issuer_keys, part, "outer_identifier_id_alg_unsigned", "product_chain")
+        for issuer_keys in ("ec", "rsa")
+        for part in ("vcek", "ask")
+    ]
+    + [
+        ("ec", part, defect, "product_chain")
+        for part in ("ask", "ark")
+        for defect in (
+            "key_of_unknown_algorithm",
+            "key_point_off_the_curve",
+            "key_neither_rsa_nor_ec",
+        )
+    ]
+    + [
+        ("rsa", part, "rsa_key_too_small_for_the_pss_digest", "product_chain")
+        for part in ("ask", "ark")
+    ]
+)
+
+
+@pytest.mark.parametrize(("issuer_keys", "part", "defect", "expected_reason"), _UNVERIFIABLE)
+def test_appraise_collateral_denies_what_its_signature_check_cannot_verify(
+    monkeypatch: pytest.MonkeyPatch,
+    issuer_keys: str,
+    part: str,
+    defect: str,
+    expected_reason: str,
+) -> None:
+    """One part of an otherwise valid chain leaves a signature that cannot be verified.
+
+    The VCEK, the ASK or the CRL carries an Ed25519 or an Ed448 signature; or a signature whose
+    algorithm identifier was changed after signing, to one the library does not know or to
+    id-alg-unsigned, which it maps to no hash; or an RSASSA-PSS signature whose mask generation
+    function, or the hash that function uses, was changed after signing to one the library does
+    not know. Or the VCEK or the ASK carries its issuer's own signature under an outer identifier
+    changed after signing: to id-alg-unsigned, under an EC and under an RSA issuer, or to
+    RSASSA-PSS without its parameters, under an RSA issuer. Or the ASK or the ARK carries an EC
+    key relabelled as an unknown algorithm, an EC point that is not on its curve, an RSA key too
+    small for the digest of an RSASSA-PSS signature, or a key that is neither RSA nor EC. Each
+    is denied with the reason a forged signature gets, and no other exception leaves
+    appraise_collateral.
+    """
+    import sys
+    from types import ModuleType
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, padding, rsa
+    from cryptography.x509.oid import NameOID, ObjectIdentifier
+
+    milan, _ = packets()
+    report = base64.b64decode(milan["hcl_b64"])[32 : 32 + 1184]
+    reported = s._tcb(report[s._REPORTED_TCB : s._REPORTED_TCB + 8])
+
+    wcm_mod = ModuleType("wcm")
+    certs_mod = ModuleType("wcm._certificates")
+    snp_mod = ModuleType("wcm.snp")
+    certs_mod.load_pem_certificate = (  # type: ignore[attr-defined]
+        lambda pem, **kw: x509.load_pem_x509_certificate(pem)
+    )
+    snp_mod.extract_snp_report_from_hcl = (  # type: ignore[attr-defined]
+        lambda hcl: hcl[32 : 32 + 1184]
+    )
+    monkeypatch.setitem(sys.modules, "wcm", wcm_mod)
+    monkeypatch.setitem(sys.modules, "wcm._certificates", certs_mod)
+    monkeypatch.setitem(sys.modules, "wcm.snp", snp_mod)
+
+    IssuerKey = ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey
+    Builder = x509.CertificateBuilder | x509.CertificateRevocationListBuilder
+    der_encoding = serialization.Encoding.DER
+    # DER object identifiers: ecdsa-with-SHA384, sha384WithRSAEncryption, id-RSASSA-PSS, id-mgf1,
+    # id-sha384, id-ecPublicKey and id-alg-unsigned.
+    ecdsa_with_sha384 = bytes.fromhex("06082a8648ce3d040303")
+    sha384_with_rsa = bytes.fromhex("06092a864886f70d01010c")
+    rsassa_pss = bytes.fromhex("06092a864886f70d01010a")
+    mgf1 = bytes.fromhex("06092a864886f70d010108")
+    sha384 = bytes.fromhex("0609608648016503040202")
+    ec_public_key = bytes.fromhex("06072a8648ce3d0201")
+    id_alg_unsigned = bytes.fromhex("06082b06010505070624")
+
+    def issuer_key() -> IssuerKey:
+        if issuer_keys == "ec":
+            return ec.generate_private_key(ec.SECP384R1())
+        return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    ark_key, ask_key = issuer_key(), issuer_key()
+    vcek_key = ec.generate_private_key(ec.SECP384R1())
+    another_key = ec.generate_private_key(ec.SECP384R1())
+    # 256 bits, fewer than the 400 an RSASSA-PSS signature needs for a SHA-384 digest: verifying
+    # one under it raises.
+    small_rsa_key = rsa.RSAPublicNumbers(65537, (1 << 255) + 1).public_key()
+    ed25519_key = ed25519.Ed25519PrivateKey.generate()
+    hashless = {
+        "ed25519_signature": ed25519_key,
+        "ed448_signature": ed448.Ed448PrivateKey.generate(),
+    }
+    ark_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ARK-Milan")])
+    ask_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "SEV-Milan")])
+    vcek_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "SEV-VCEK")])
+
+    def renamed(
+        der: bytes,
+        identifier: bytes,
+        times: int,
+        to: bytes | None = None,
+        only: tuple[int, ...] = (),
+    ) -> bytes:
+        """The same DER with one object identifier changed wherever it stands.
+
+        Or, with `only`, at those of the places it stands, counted from 1. To `to`, of the same
+        length, or else to itself with 127 as its last arc. The change is made after signing, so
+        the signature no longer covers the bytes it stands on.
+        """
+        assert der.count(identifier) == times, (defect, der.count(identifier))
+        new = to or identifier[:-1] + b"\x7f"
+        pieces = der.split(identifier)
+        return pieces[0] + b"".join(
+            (new if not only or place in only else identifier) + piece
+            for place, piece in enumerate(pieces[1:], 1)
+        )
+
+    def with_outer_algorithm(der: bytes, identifier: bytes, to: bytes) -> bytes:
+        """The same certificate with its outer signature algorithm replaced by `to` alone.
+
+        The outer algorithm is the last place `identifier` stands, and the signature does not
+        cover it, so the signature stays the issuer's own. The one length written again is the
+        outermost. Not for a CRL: the library does not load one whose two signature algorithms
+        differ.
+        """
+        start = der.rindex(identifier) - 2
+        end = start + 2 + der[start + 1]
+        rest = der[4:start] + bytes([0x30, len(to)]) + to + der[end:]
+        assert der[:2] == b"\x30\x82" and der[start] == 0x30 and len(rest) > 0xFF, defect
+        return der[:2] + len(rest).to_bytes(2, "big") + rest
+
+    def signed(builder: Builder, issuer: IssuerKey, how: str) -> bytes:
+        """Sign as `issuer` does, unless `how` names a signature defect. Returns DER."""
+        if how in hashless:
+            return builder.sign(hashless[how], None).public_bytes(der_encoding)
+        if how == "id_alg_unsigned_identifier":
+            der = builder.sign(another_key, hashes.SHA384()).public_bytes(der_encoding)
+            return renamed(der, ecdsa_with_sha384, 2, id_alg_unsigned)
+        if how == "outer_identifier_id_alg_unsigned":
+            # ECDSA, or PKCS #1 v1.5 under an RSA issuer: a signature that verifies with SHA-384
+            # once the outer identifier is ignored.
+            der = builder.sign(issuer, hashes.SHA384()).public_bytes(der_encoding)
+            label = sha384_with_rsa if isinstance(issuer, rsa.RSAPrivateKey) else ecdsa_with_sha384
+            return with_outer_algorithm(der, label, id_alg_unsigned)
+        if isinstance(issuer, rsa.RSAPrivateKey):
+            pss = padding.PSS(mgf=padding.MGF1(hashes.SHA384()), salt_length=48)
+            der = builder.sign(issuer, hashes.SHA384(), rsa_padding=pss).public_bytes(der_encoding)
+            algorithm = rsassa_pss
+        else:
+            der = builder.sign(issuer, hashes.SHA384()).public_bytes(der_encoding)
+            algorithm = ecdsa_with_sha384
+        # A certificate and a CRL each name their signature algorithm in two places.
+        if how == "unknown_signature_algorithm":
+            return renamed(der, algorithm, 2)
+        if how == "pss_unknown_mask_function":
+            return renamed(der, mgf1, 2)
+        if how == "pss_unknown_mask_hash":
+            # id-sha384 stands four times: the hash and the mask function's hash, in two places.
+            return renamed(der, sha384, 4, only=(2, 4))
+        if how == "pss_outer_parameters_absent":
+            return with_outer_algorithm(der, rsassa_pss, rsassa_pss)
+        return der
+
+    def with_own_key(der: bytes, how: str) -> bytes:
+        """The certificate as it is, unless `how` names a defect of the key it carries."""
+        if how == "key_of_unknown_algorithm":
+            return renamed(der, ec_public_key, 1)
+        if how == "key_point_off_the_curve":
+            # The uncompressed P-384 point follows 03 62 00 04; change the first byte of x.
+            at = der.index(bytes.fromhex("03620004"), der.index(ec_public_key)) + 4
+            return der[:at] + bytes([der[at] ^ 0xFF]) + der[at + 1 :]
+        return der
+
+    def certificate(
+        subject: x509.Name,
+        issuer_name: x509.Name,
+        public_key: ec.EllipticCurvePublicKey | rsa.RSAPublicKey | ed25519.Ed25519PublicKey,
+        issuer: IssuerKey,
+        how: str,
+        extensions: list[tuple[str, bytes]] | None = None,
+    ) -> bytes:
+        if how == "rsa_key_too_small_for_the_pss_digest":
+            public_key = small_rsa_key
+        if how == "key_neither_rsa_nor_ec":
+            public_key = ed25519_key.public_key()
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer_name)
+            .public_key(public_key)
+            .serial_number(2)
+            .not_valid_before(NOW - timedelta(days=1))
+            .not_valid_after(NOW + timedelta(days=30))
+        )
+        for oid, value in extensions or []:
+            builder = builder.add_extension(
+                x509.UnrecognizedExtension(ObjectIdentifier(oid), value), critical=False
+            )
+        return with_own_key(signed(builder, issuer, how), how)
+
+    def pem(der: bytes) -> str:
+        body = base64.encodebytes(der).decode("ascii")
+        return f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n"
+
+    def der_small_uint(value: int) -> bytes:
+        return b"\x02\x01" + bytes([value]) if value < 0x80 else b"\x02\x02\x00" + bytes([value])
+
+    vcek_extensions = [(oid, der_small_uint(reported[name])) for name, oid in s._VCEK_OIDS.items()]
+    vcek_extensions.append((s._HWID_OID, report[s._CHIP_ID : s._CHIP_ID + 64]))
+
+    def chain(bad: str | None) -> tuple[dict[str, object], s.CollateralPolicy]:
+        """A valid packet and policy, or the same with the defect in the part named."""
+
+        def how(name: str) -> str:
+            return defect if name == bad else "as the issuer signs"
+
+        ark = certificate(ark_name, ark_name, ark_key.public_key(), ark_key, how("ark"))
+        ask = certificate(ask_name, ark_name, ask_key.public_key(), ark_key, how("ask"))
+        vcek = certificate(
+            vcek_name, ask_name, vcek_key.public_key(), ask_key, how("vcek"), vcek_extensions
+        )
+        crl = (
+            x509.CertificateRevocationListBuilder()
+            .issuer_name(ark_name)
+            .last_update(NOW - timedelta(hours=1))
+            .next_update(NOW + timedelta(days=7))
+        )
+        packet: dict[str, object] = {
+            "hcl_b64": milan["hcl_b64"],
+            "vcek_pem": pem(vcek),
+            "intermediates_pem": [pem(ask)],
+        }
+        pol = s.CollateralPolicy(
+            floors={"Milan": FLOOR},
+            arks={"Milan": x509.load_der_x509_certificate(ark)},
+            crls={"Milan": signed(crl, ark_key, how("crl"))},
+        )
+        return packet, pol
+
+    packet, pol = chain(None)
+    assert s.appraise_collateral(packet, pol, now=NOW)["product"] == "Milan"
+
+    packet, pol = chain(part)
+    with pytest.raises(s.CollateralDenied, match=f"^{expected_reason}$"):
+        s.appraise_collateral(packet, pol, now=NOW)
