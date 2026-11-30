@@ -33,8 +33,9 @@ again, so that every check behind a signature is seen failing on its own. For ea
 it then turns off the one check named for it and expects the change to pass.
 
 Those tests run the Python in that file. They do not run OpenProof's Rust or Go
-verifier, so they are evidence about the test's own checks, not a differential test
-against OpenProof.
+verifier. The separate opt-in comparison below runs the pinned Go verifier for
+the two fixtures that provide a complete history; it reports the other three
+as not comparable.
 
 ## Fixture cases
 
@@ -79,3 +80,55 @@ To regenerate, run that script from a checkout of `antagoninc/openproof` with `-
 pointing at an empty directory, then copy its JSON files here. The script deletes and
 recreates its `--out` directory, so do not point it at this one, which also holds this
 README. A new run makes new keys and identifiers, so it replaces every JSON file here.
+
+
+## Pinned upstream comparison (opt-in)
+
+`scripts/compare_openproof_fixtures.py` builds the unmodified Go history verifier
+from OpenProof commit `d85c24a1ec9228de7c4876904f260a0093312b70`. It refuses a
+different or dirty checkout. Install TRACE's development requirements first,
+then, from the TRACE root:
+
+```sh
+git clone https://github.com/antagoninc/openproof.git ../openproof-comparison
+git -C ../openproof-comparison checkout d85c24a1ec9228de7c4876904f260a0093312b70
+PYTHONPATH=src python scripts/compare_openproof_fixtures.py \
+  --openproof-checkout ../openproof-comparison > comparison.json
+```
+
+A Go compiler is required (`--go /path/to/go` selects it). The build uses upstream's
+`go.mod` and `go.sum` with `-mod=readonly`; initial dependency downloads require
+network access. Verification itself is offline. This experiment was run with Go
+1.23.12 and Python 3.12; this is a reproducibility record, not a recommendation
+of a production toolchain. Ordinary pytest runs test the adapter's error and
+coverage reporting, without downloading or executing Go.
+
+| Fixture | Python assessment | Go history verifier |
+|---|---|---|
+| 01 | approval confirmed and executed | accepts the single-receipt history |
+| 02 | approval contradicted | rejects the altered-content history |
+| 03 | approved, not executed | not comparable: no receipt |
+| 04 | approval unconfirmed | not comparable: reference unresolved |
+| 05 | approval not attributable | not comparable: no receipt |
+
+All five Python assessments are recomputed and checked against `expected.json`.
+Only 01 and 02 are submitted to Go, using the committed request, receipt and
+checkpoint unchanged. The replay time is the checkpoint's `observed_at`, not
+current time. Case 02's rejection does not prove that Go checks TRACE's reference
+digest: Go sees the altered request content and its signed history, not the TRACE
+record. Cases 03 to 05 cannot produce the complete-history input required by this
+CLI; no receipt is fabricated and no missing-evidence result is counted as a pass.
+
+The JSON report contains each assessment, the source pin, compiler version and
+built-binary hash. An unexpected outcome, build failure or subprocess error fails
+the experiment; only upstream's explicit `verification_failed` exit is classified
+as rejection. Upstream uses that generic failure marker, so it does not identify
+the precise failing check.
+
+This is implementation diversity, not independent authorship or certification.
+The Go verifier does not authenticate the supplied trust under the root, and the
+checkpoint supplied as its pin comes from the same fixture store. Therefore this
+run adds no independent root authentication, external checkpoint anchoring,
+current freshness, persistent rollback protection or physical-effects claim.
+It does not compare the 39 re-signed mutations, passkey enrollment boundaries,
+non-ASCII canonicalization or multireceipt histories.

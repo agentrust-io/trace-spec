@@ -59,7 +59,7 @@ Steps 2, 3 and 4 each have a committed fixture that fails exactly that step: `04
 
 The fixture test gives each of its 34 comparisons a name. It rebuilds case `01` under keys it generates at run time, makes one change and signs again: 39 single defects, each reported with the verdict of its step. For each defect it then turns off the one comparison named for it, leaves the others on, and expects the defect to pass. So each comparison is seen to fail, and seen to be the one that catches its defect. Four more rebuilt histories are ones OpenProof accepts at the edge of the passkey rule: an assertion at `from_sequence` and after it, none before it, and none when the trust names no passkey. Five kinds of malformed client data fail in the parse, before any named comparison.
 
-These tests run the Python in the fixture test, which the author of this cross-walk wrote. They do not run OpenProof's Rust or Go verifier, which this repository does not hold. They show that the test's checks do what this page says. That the test agrees with OpenProof rests on a reading of `passkey.rs` and `lib.rs` at the pinned commit, and on the five committed cases, whose OpenProof objects came from the OpenProof binary. This repository holds no differential run against OpenProof's verifier.
+These tests run the Python in the fixture test, which the author of this cross-walk wrote. They do not run OpenProof's Rust or Go verifier, which this repository does not hold. They show that the test's checks do what this page says. That the test agrees with OpenProof rests on a reading of `passkey.rs` and `lib.rs` at the pinned commit, and on the five committed cases, whose OpenProof objects came from the OpenProof binary. The separate opt-in comparison described below adds a pinned Go history-verifier run for cases 01 and 02 only; cases 03 to 05 have no complete history for that API.
 
 ### The passkey assertion as stored
 
@@ -89,6 +89,14 @@ A resolved approval is not attested evidence in TRACE's sense, and it does not c
 ## Conformance fixtures
 
 Five records and two stores in [`examples/openproof-approval-outcome/`](https://github.com/agentrust-io/trace-spec/tree/main/examples/openproof-approval-outcome/): an approval executed and witnessed, the same approval altered in the store after the record was issued, an approval that was never executed, an unresolvable reference, and an approval signed by a key the owner's trust does not name. The approvals, receipt, checkpoint and trust come from the OpenProof binary, all but case `05`'s approval from one OpenProof home; the generator makes the Trust Records, the passkey assertions, the store layout and the altered store. [`tests/test_openproof_approval_outcome_fixtures.py`](https://github.com/agentrust-io/trace-spec/blob/main/tests/test_openproof_approval_outcome_fixtures.py) re-verifies them in CI with this repository's own dependencies, including OpenProof's Ed25519 signatures over OPEC-1 and the passkey assertions of cases `01` and `03`. The generator is [`integrations/trace/generate_examples.py`](https://github.com/antagoninc/openproof/blob/d85c24a1ec9228de7c4876904f260a0093312b70/integrations/trace/generate_examples.py) in the OpenProof repository, which needs the OpenProof binary and is not run here.
+
+### Optional upstream comparison
+
+The [fixture README](../../examples/openproof-approval-outcome/README.md#pinned-upstream-comparison-opt-in)
+describes a separate pinned Go-verifier run. It compares full-history acceptance
+for fixtures 01 and 02 and explicitly records fixtures 03 to 05 as not comparable
+to that API. It does not turn the Python fixture suite into five upstream
+verdicts, or establish independent trust/checkpoint anchoring.
 
 ## References
 
