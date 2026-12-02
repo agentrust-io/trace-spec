@@ -496,7 +496,6 @@ def test_remote_gate_store_rejects_invalid_timeout(bad_timeout: Any) -> None:
         RemoteGateStore("127.0.0.1", 9999, BINARY_SECRET, timeout=bad_timeout)
 
 
-
 @pytest.mark.parametrize("expires", [-1, 9_007_199_254_740_992, 1 << 64])
 def test_wire_rejects_expires_independently_of_issued(expires: int, tmp_path: Path) -> None:
     with _running_server(tmp_path / "expires.sqlite") as server:
