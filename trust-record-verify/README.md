@@ -18,7 +18,7 @@ a record without a Python runtime.
 import { verifyRecord } from "@agentrust-io/trust-record-verify";
 
 const result = await verifyRecord(record, {
-  trustedKey: issuerJwk,          // an Ed25519 public JWK the caller already trusts
+  trustedKey: issuerJwk,          // an Ed25519 public JWK trusted independently of the record
   maxAgeSeconds: 86400,           // section 3.2.2 default
   revocationBundle: bundle,       // optional, section 3.2.3
   trustedBundleKeys: [logJwk],
@@ -27,7 +27,7 @@ const result = await verifyRecord(record, {
 result.profile;                   // the record's eat_profile, accepted by this verifier
 result.acceptedProfiles;          // every profile this verifier accepts, in full (section 3.3)
 result.trustedKeyThumbprint;      // RFC 7638 thumbprint of the verifying key
-result.trustedKeySource;          // "caller" for the independently trusted key
+result.trustedKeySource;          // "caller" means the caller supplied the key
 result.revocation.outcome;        // "verified" | "unverified_for_revocation" | "no_check_performed"
 result.citations;                 // per-surface citation resolution outcomes (section 3.1.2)
 result.platformMeasurement;       // platform measurement appraisal outcome
@@ -42,6 +42,10 @@ affirming appraisal.
 independently trusted key. It checks the signature against the record's own
 `cnf.jwk` and returns `trustedKeySource: "record"`; that establishes internal
 consistency, not authenticated origin or a section 3.3 verification pass.
+The verifier cannot determine whether a key supplied as `trustedKey` came from
+an independent trust source or was copied from the incoming record. The caller
+must establish how it obtained and trusted that key before treating
+`trustedKeySource: "caller"` as evidence of authenticated origin.
 
 ## What it checks, and where each rule comes from
 

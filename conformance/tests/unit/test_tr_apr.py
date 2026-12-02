@@ -8,6 +8,7 @@ import jsonschema
 import pytest
 import rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from trace_tests.modules.tr_apr import _MAX_FUTURE_SKEW_SECONDS, _not_absolute_uri, check
 from trace_tests.modules.tr_pol import _not_absolute_uri as _tr_pol_not_absolute_uri
 from trace_tests.result import Status
@@ -19,10 +20,25 @@ _VALID = {
         "verifier": "https://verifier.example.org",
     }
 }
+_MEASUREMENT = "sha256:" + "a" * 64
 
 
 def _by_code(findings):
     return {f.code: f for f in findings}
+
+
+def _platform_trace(status="affirming"):
+    return {
+        "appraisal": {
+            **_VALID["appraisal"],
+            "status": status,
+            "platform_measurement": {
+                "measurement": _MEASUREMENT,
+                "layers": {"pcr:0": {"outcome": "established"}},
+            },
+        },
+        "runtime": {"platform": "tpm2", "measurement": _MEASUREMENT},
+    }
 
 
 # --- the happy paths -------------------------------------------------------
@@ -39,12 +55,15 @@ def test_a_valid_appraisal_raises_nothing_at_level_one():
 
 
 def test_every_optional_field_present_and_valid_passes():
-    trace = {"appraisal": {**_VALID["appraisal"],
-                           "policy_ref": "https://policies.example.org/appraisal/v3",
-                           "timestamp": 1748000042}}
+    trace = _platform_trace()
+    trace["appraisal"].update({
+        "policy_ref": "https://policies.example.org/appraisal/v3",
+        "timestamp": 1748000042,
+    })
     codes = _by_code(check(trace, 1))
     assert codes["TR-APR-003"].status is Status.PASS
     assert codes["TR-APR-004"].status is Status.PASS
+    assert codes["TR-APR-006"].status is Status.PASS
 
 
 # --- TR-APR-001: status ----------------------------------------------------
@@ -221,7 +240,7 @@ def test_the_skew_matches_the_one_tr_env_applies_to_a_future_iat():
 
 
 def test_the_affirming_requirement_skips_at_level_zero():
-    """docs/levels.md's own minimum conformant Level 0 record carries "none"."""
+    """docs/levels.md's illustrative Level 0 field shape carries "none"."""
     trace = {"appraisal": {**_VALID["appraisal"], "status": "none"}}
     assert _by_code(check(trace, 0))["TR-APR-005"].status is Status.SKIP
 
@@ -241,8 +260,58 @@ def test_an_affirming_status_passes_from_level_one(level):
 # --- TR-APR-006: signed platform appraisal matches this runtime -----------
 
 
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_absent_platform_measurement_skips_at_every_level(level):
+    assert _by_code(check(_VALID, level))["TR-APR-006"].status is Status.SKIP
+
+
+def test_present_platform_measurement_must_be_an_object():
+    trace = _platform_trace()
+    trace["appraisal"]["platform_measurement"] = []
+    finding = _by_code(check(trace, 0))["TR-APR-006"]
+    assert finding.status is Status.FAIL
+    assert "must be objects" in finding.message
+
+
+def test_runtime_must_be_an_object_when_platform_measurement_is_present():
+    trace = _platform_trace()
+    trace["runtime"] = []
+    finding = _by_code(check(trace, 0))["TR-APR-006"]
+    assert finding.status is Status.FAIL
+    assert "must be objects" in finding.message
+
+
+@pytest.mark.parametrize("measurement", [None, 42])
+def test_appraised_measurement_must_be_a_string(measurement):
+    trace = _platform_trace()
+    trace["appraisal"]["platform_measurement"]["measurement"] = measurement
+    finding = _by_code(check(trace, 0))["TR-APR-006"]
+    assert finding.status is Status.FAIL
+    assert "must be strings" in finding.message
+
+
+@pytest.mark.parametrize("measurement", [None, 42])
+def test_runtime_measurement_must_be_a_string(measurement):
+    trace = _platform_trace()
+    trace["runtime"]["measurement"] = measurement
+    finding = _by_code(check(trace, 0))["TR-APR-006"]
+    assert finding.status is Status.FAIL
+    assert "must be strings" in finding.message
+
+
+@pytest.mark.parametrize("status", ["affirming", "warning", "contraindicated"])
+def test_mismatched_platform_measurement_fails_for_each_appraisal_status(status):
+    trace = _platform_trace(status)
+    trace["appraisal"]["platform_measurement"]["measurement"] = "sha256:" + "b" * 64
+    findings = _by_code(check(trace, 0))
+    assert findings["TR-APR-001"].status is Status.PASS
+    assert findings["TR-APR-006"].status is Status.FAIL
+    assert "must equal runtime.measurement" in findings["TR-APR-006"].message
+
+
+@pytest.mark.parametrize("status", ["affirming", "warning", "contraindicated"])
 def test_signed_platform_appraisal_about_another_measurement_fails(
-    valid_level0, schema
+    valid_level0, schema, status
 ):
     """A valid signature and schema shape cannot authorize a result about another digest."""
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
@@ -256,6 +325,7 @@ def test_signed_platform_appraisal_about_another_measurement_fails(
             "platform": "tpm2",
             "measurement": runtime_measurement,
         }
+        record["appraisal"]["status"] = status
         record["appraisal"]["platform_measurement"] = {
             "measurement": appraised_measurement,
             "layers": {"pcr:0": {"outcome": "established"}},

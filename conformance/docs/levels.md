@@ -140,7 +140,8 @@ standard format for such logs.
 
 The `transparency` field must be an HTTPS URI with a host, pointing to a SCITT receipt. The suite checks that it parses and that the scheme and host are present; it does not resolve the URI, and it does not recognise a placeholder value.
 
-**Minimum conformant Level 2 record** (additional fields over Level 1):
+**Illustrative Level 2 field shape** (additional fields over Level 1; a real
+receipt and registry entry must also be supplied to check inclusion):
 
 ```json
 {

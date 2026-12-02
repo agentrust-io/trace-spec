@@ -20,7 +20,18 @@ Decide which public key should have signed this record, using your own list of t
 
 Confirm the signature matches that key, which shows the record was not changed after signing. Use `agentrust_trace.verify_record(record, public_key_or_jwk=trusted_key)`. It checks the standalone schema, supported profile, key binding, and Ed25519 signature, with configured freshness, nonce, and revocation inputs. It rejects missing trust input by default. The signature covers every field except `signature`, including `cnf` and any `transparency` value, using RFC 8785 canonicalization.
 
-A signature proves a statement came from the trusted key. It does not establish the truth of every claim in that statement.
+The result's `trusted_key_source` names the source of the key used for that
+signature check. `caller` means a key was supplied; it does not prove that the
+caller obtained the key independently of this record. With
+`allow_embedded_key=True` and no supplied key, the result reports `record` and
+is an internal-consistency diagnostic only. Do not report that diagnostic as
+authenticated origin or a [section 3.3](../spec/trace-v0.2.md#33-verification)
+verification pass. A caller seeking that pass must establish trust in the
+supplied key outside the incoming record.
+
+A signature checked against an independently trusted key proves a statement
+came from that key. It does not establish the truth of every claim in that
+statement.
 
 ### Step 4: Check the EAT profile
 

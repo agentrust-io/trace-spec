@@ -76,7 +76,7 @@ export type RevocationStore =
   | ((identifier: string) => boolean | Promise<boolean>);
 
 export interface VerifyOptions {
-  /** The Ed25519 public key, as a JWK, that the caller trusts to have signed the record. */
+  /** Ed25519 public JWK supplied by the caller, who must establish trust outside the record. */
   readonly trustedKey?: unknown;
   /**
    * Verify against the record's own `cnf.jwk` when no trusted key is given. That
@@ -127,7 +127,8 @@ export interface VerificationResult {
   readonly revocation: RevocationCheck;
   /** RFC 7638 thumbprint of the key the signature was verified against. */
   readonly trustedKeyThumbprint: string;
-  /** `caller` for a pinned key, `record` when `allowEmbeddedKey` trusted `cnf.jwk`. */
+  /** `caller` for a supplied key, `record` for the embedded-key diagnostic.
+   * Neither value by itself establishes independent trust. */
   readonly trustedKeySource: "caller" | "record";
   /** Per-surface citation resolution outcomes (section 3.1.2). */
   readonly citations: Readonly<Record<string, CitationCheck>>;

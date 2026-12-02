@@ -195,7 +195,7 @@ def check(trace: dict[str, Any], level: int) -> list[Finding]:
     *level* is the conformance level being checked. TR-APR-001 through
     TR-APR-004 and TR-APR-006 are structural and apply at every level; TR-APR-005 self-gates,
     because `docs/levels.md` requires an affirming appraisal from Level 1 and
-    its own minimum conformant Level 0 record carries `"none"`.
+    its illustrative Level 0 field shape carries `"none"`.
     """
     appraisal = trace.get("appraisal")
 

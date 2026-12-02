@@ -22,7 +22,7 @@ issued it, which policy it was issued under, and when.
 | TR-APR-005 | `appraisal.status` is `affirming` | `affirming` | `none`, `warning`, `contraindicated` |
 
 At Level 0 this check is skipped rather than passed. `docs/levels.md`'s own
-minimum conformant Level 0 record carries `"status": "none"`, so a Level 0
+illustrative Level 0 field shape carries `"status": "none"`, so a Level 0
 record is not asked to affirm.
 
 ## Absent optional fields skip, and a skip is not a pass

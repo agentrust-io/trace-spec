@@ -399,7 +399,22 @@ def test_verify_record_embedded_key_opt_in_warns():
     key = generate_key()
     record = sign_record(_fresh_record(), key)
     with pytest.warns(UserWarning, match="cnf.jwk"):
-        verify_record(record, allow_embedded_key=True)
+        diagnostic = verify_record(record, allow_embedded_key=True)
+    assert diagnostic.trusted_key_source == "record"
+    assert diagnostic.trusted_key_thumbprint == jwk_thumbprint(record["cnf"]["jwk"])
+
+
+def test_verify_record_key_source_reports_input_not_independent_trust():
+    key = generate_key()
+    record = sign_record(_fresh_record(), key)
+    embedded_key = record["cnf"]["jwk"]
+
+    # Passing the record's own key explicitly does not turn it into an
+    # independently established trust anchor. The source field reports only
+    # whether a key was supplied; the caller must check where it obtained it.
+    result = verify_record(record, embedded_key, allow_embedded_key=True)
+    assert result.trusted_key_source == "caller"
+    assert result.trusted_key_thumbprint == jwk_thumbprint(embedded_key)
 
 
 def test_verify_record_rejects_wrong_trusted_key():
@@ -1032,10 +1047,10 @@ def test_vector_known_version_verifies_and_echoes_the_profile():
     assert isinstance(statement, VerificationResult)
     assert statement.profile == TRACE_PROFILE_V0_2
     assert statement.accepted_profiles == DEFAULT_ACCEPTED_PROFILES
-    # `trusted_key_thumbprint` is upstream's, and it is what `key_source` was reaching
-    # for before this branch was synced: the result names the key it verified against
-    # rather than leaving the reader to assume which one ran.
+    # The thumbprint names the key used for the signature check; source reports
+    # that the caller supplied it, without claiming the caller trusted it.
     assert statement.trusted_key_thumbprint == jwk_thumbprint(jwk)
+    assert statement.trusted_key_source == "caller"
 
 
 def test_vector_widening_to_an_unschemaed_profile_is_refused():
@@ -1124,17 +1139,10 @@ def test_verify_record_rejects_empty_accepted_profiles():
 
 
 def test_verification_statement_reports_check_coverage():
-    """The result distinguishes "checked and passed" from "never checked".
+    """The result reports revocation coverage and the key's input source.
 
-    This asserted four booleans this branch had added to a type of its own:
-    `key_source`, `freshness_checked`, `nonce_checked` and `revocation_checked`. None of
-    them is in #116, which asks for the profile and nothing else, and the branch was
-    synced onto a main where `VerificationResult` already reports revocation coverage
-    properly, as an outcome rather than a boolean. So the three that upstream does not
-    carry are gone rather than ported: they were scope this proposal never claimed, and
-    carrying them would have widened a #116 pull request by four fields nobody asked
-    for. What survives is the property they were reaching for, asserted against the
-    field upstream already ships.
+    Source is not a trust decision: a caller can pass the record's own key.
+    Freshness and nonce failures raise rather than becoming coverage booleans.
     """
     record, jwk = _record_with_profile(TRACE_PROFILE_V0_2)
 
@@ -1142,6 +1150,7 @@ def test_verification_statement_reports_check_coverage():
     # unproven rather than disproven, and the result has to say which of the two.
     offline = verify_record(record, jwk)
     assert offline.revocation.outcome == "no_check_performed"
+    assert offline.trusted_key_source == "caller"
 
     nonce_key = generate_key()
     with_nonce = _fresh_record()
@@ -1156,6 +1165,7 @@ def test_verification_statement_reports_check_coverage():
     )
     assert checked.revocation.outcome != "no_check_performed"
     assert checked.profile == TRACE_PROFILE_V0_2
+    assert checked.trusted_key_source == "caller"
 
 
 # --- the parameter's own type, not the shape inside it ------------------------

@@ -178,7 +178,7 @@ The Trust Record is the unit of evidence. All fields are required unless marked 
 | `cnf` | Confirmation key: binds record to TEE-held signing key | EAT `cnf` claim (RFC 8747) |
 | `eat_profile` | Profile URI identifying this as a TRACE v0.2 record | EAT profile claim |
 | `iat` | Issued-at timestamp (Unix epoch) | EAT standard claim |
-| `signature` | OPTIONAL as a record field: embedded signature by the `cnf` key over the canonical record (section 3.2.2). Profiles using an enveloping signature (JWS, COSE, cMCP RuntimeClaim) omit this field and carry the signature in the envelope. The signature binding itself is mandatory either way. | JWS / COSE signature over canonical JSON |
+| `signature` | OPTIONAL as a record field: embedded signature by the `cnf` key over the canonical record (section 3.2.2). Profiles using an enveloping signature (JWS, COSE, cMCP RuntimeClaim) omit this field and carry the signature in the envelope. The signature binding itself is mandatory either way. | Raw Ed25519 signature over RFC 8785 canonical JSON (base embedded form); JWS / COSE for defined envelopes |
 
 Each field is independently verifiable. Sub-records (e.g., per-tool-call transcripts) compose under one root envelope.
 
@@ -585,6 +585,7 @@ An expired bundle is not a pass. A verifier whose newest bundle is older than th
 
 ### 3.3 Verification
 
+<!-- CHANGED: #593 - scope evidence checks to claims and levels; preserve the no-receipt fallback -->
 Any party, browser, CLI, in-cluster verifier, or third-party auditor verifies the
 claims required by its target assurance level and relying-party policy. An
 unanchored base record can be structurally valid; it cannot pass an anchoring
@@ -592,7 +593,10 @@ check, just as a software-only record cannot pass a hardware-evidence check.
 Absent evidence MUST NOT be reported as a pass for a claim that requires it.
 A conformance result about record structure and self-consistency is not by
 itself an authenticated verification pass under this section.
-<!-- CHANGED: #593 - scope evidence checks to claims and levels; preserve the no-receipt fallback -->
+Conformance [Level 2](../conformance/docs/levels.md#level-2-transparency-anchoring)
+checks inclusion against a supplied receipt and entry but does not authenticate
+the public log or checkpoint. That result alone does not establish the
+independently authenticated anchoring required in step 6.
 
 <!-- CHANGED: #593 - distinguish key self-consistency from authenticated verification -->
 1. Obtain a signing-key trust anchor independently of the incoming record: an issuer key already trusted by the recipient, or a signature chain validated to an accepted root. Verify the record's signature binding (section 3.2.2) against that trusted key and confirm that it matches the key in `cnf`, BEFORE any other field is trusted. A check against only the record's own `cnf` key establishes internal consistency, not authenticated origin; a verifier with no independent trust anchor MUST NOT report authenticated origin or a §3.3 verification pass. A diagnostic signature check against the embedded key alone does not satisfy this step.
@@ -601,7 +605,7 @@ itself an authenticated verification pass under this section.
 4. For a hardware-backed claim, runtime measurements match published Reference Integrity Manifests (RIMs).
 5. Policy hash matches the policy bundle the verifier expects.
 6. For Level 2, or when the relying-party policy requires anchoring, the SCITT receipt resolves on the named transparency log and its inclusion proof is checked against independently authenticated log data. A URI or self-consistent receipt alone is insufficient. Below that requirement, an absent receipt is reported as unanchored, not as a successful anchoring check.
-7. Build provenance verifies to at least `surface` under section 3.3.1, and to any deeper depth the relying-party policy requires.
+7. SLSA provenance resolves to a trusted builder.
 8. Revocation is checked under section 3.2.3: when the record has a usable SCITT inclusion entry, the record-signing key is not revoked as of that entry; without one, the no-receipt binary fallback applies. A verifier holding no revocation bundle, or only an expired one, reports that rather than treating it as a pass.
 
 <!-- CHANGED: #116 - verifier profile declarations and verifier-result fields -->
