@@ -456,10 +456,20 @@ def test_appraise_collateral_rejects_vcek_with_negative_or_non_minimal_der_tcb(
         ("crl_issuer_as_bit_string", "crl_format"),
         ("vcek_version_1", "platform_evidence_format"),
         ("vcek_version_3", "platform_evidence_format"),
+        ("vcek_version_127", "platform_evidence_format"),
+        ("vcek_version_128", "platform_evidence_format"),
+        ("vcek_version_255", "platform_evidence_format"),
         ("ask_version_1", "platform_evidence_format"),
         ("ask_version_3", "platform_evidence_format"),
+        ("ask_version_127", "platform_evidence_format"),
+        ("ask_version_128", "platform_evidence_format"),
+        ("ask_version_255", "platform_evidence_format"),
         ("crl_version_0", "crl_format"),
         ("crl_version_2", "crl_format"),
+        ("crl_version_3", "crl_format"),
+        ("crl_version_127", "crl_format"),
+        ("crl_version_128", "crl_format"),
+        ("crl_version_255", "crl_format"),
         ("crl_this_update_in_year_0", "crl_format"),
         ("crl_next_update_in_year_0", "crl_format"),
         ("ask_serial_negative", "platform_evidence_format"),
@@ -481,11 +491,14 @@ def test_appraise_collateral_denies_a_certificate_or_crl_the_library_cannot_read
     """A valid synthetic chain is changed, and the appraisal must answer, not raise.
 
     A name: the tag of its common name's value becomes INTEGER or BIT STRING. The certificate or
-    CRL still loads, and the library raises only when the name is read, ValueError for the first
-    and TypeError for the second. A version: the number becomes one next to the valid one, which
-    the library refuses on load with x509.InvalidVersion, not a ValueError. An update time in
-    year 0000 loads and raises ValueError when asked for, and so does the lookup of a negative
-    serial number: both in a CRL or a certificate the pinned ARK signed.
+    CRL still loads, and the library raises only when the name is read: for the first ValueError,
+    or KeyError in its releases from 42 to 49, and for the second TypeError. A version: the number
+    becomes one next to the valid one, 127, 128 or 255, and for the CRL 3 as well. The library
+    refuses each on load with x509.InvalidVersion, not a ValueError. 127 is the largest that one
+    byte holds, the number being signed, so 128 is the first that takes two bytes. 255 is the
+    last the library answers so: for 256 it raises ValueError. An update time in year 0000 loads
+    and raises ValueError when asked for, and so does the lookup of a negative serial number:
+    both in a CRL or a certificate the pinned ARK signed.
 
     The cases after the comment come out the same at the parent commit, three of them with a
     result. They are here so that the reason or the result does not move.
@@ -594,10 +607,21 @@ def test_appraise_collateral_denies_a_certificate_or_crl_the_library_cannot_read
         assert der.count(value) == (2 if last else 1)
         return with_byte(der, der.rindex(value), tag)
 
-    def with_version(der: bytes, signed: bytes, number: int) -> bytes:
-        """The version is the signed part's first field, inside a [0] wrapper in a certificate."""
+    def with_version(
+        der: bytes, signed: bytes, number: int, signer: ec.EllipticCurvePrivateKey
+    ) -> bytes:
+        """The version is the signed part's first field, inside a [0] wrapper in a certificate.
+
+        A number up to 127 is one byte, changed in place. 128 to 255 take two, so the signed part
+        is written and signed again.
+        """
         start = der.index(signed) + (2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F))
-        return with_byte(der, start + (4 if der[start] == 0xA0 else 2), number)
+        wrapped = der[start] == 0xA0
+        if number < 128:
+            return with_byte(der, start + (4 if wrapped else 2), number)
+        old = der[start : start + (5 if wrapped else 3)]
+        new = (b"\xa0\x04" if wrapped else b"") + bytes([0x02, 0x02, 0x00, number])
+        return signed_again(der, signed, old, new, signer)
 
     encoding = serialization.Encoding.DER
     ark = certificate(name("ARK-Milan"), name("ARK-Milan"), ark_key, ark_key)
@@ -695,7 +719,8 @@ def test_appraise_collateral_denies_a_certificate_or_crl_the_library_cannot_read
         part, field, how = change.split("_", 2)
         if field == "version":
             signed = crl.tbs_certlist_bytes if part == "crl" else built[part].tbs_certificate_bytes
-            parts[part] = with_version(parts[part], signed, int(how))
+            signer = ask_key if part == "vcek" else ark_key
+            parts[part] = with_version(parts[part], signed, int(how), signer)
         else:
             # The issuer comes before the subject; the self-signed ARK carries one name twice.
             names_the_ask = (part, field) in {("vcek", "issuer"), ("ask", "subject")}
@@ -707,6 +732,32 @@ def test_appraise_collateral_denies_a_certificate_or_crl_the_library_cannot_read
     else:
         with pytest.raises(s.CollateralDenied, match=f"^{expected_reason}$"):
             appraise()
+
+
+@pytest.mark.parametrize("which", ["issuer", "subject"])
+def test_name_denies_a_read_that_raises_key_error(which: str) -> None:
+    """_name must deny, not raise, when the library answers a name with KeyError.
+
+    The library's releases from 42 to 49 raise KeyError when they read a name whose value is
+    tagged INTEGER, as for most other tags, where 50.0.0 to 51.0.0 raise ValueError. The holder
+    stands in for one of the former, so that the handler is held whichever release is installed.
+    In those releases the key is the value's tag, 2 in the cases that feed a real INTEGER. The
+    holder is given each key from 0 to 255 in turn, which is more than the library raises, and
+    one that is not a number, so that no handler passes by catching KeyError for some keys only.
+    """
+
+    class Holder:
+        def __init__(self, key: object) -> None:
+            self._key = key
+
+        def __getattr__(self, asked: str) -> object:
+            if asked == which:
+                raise KeyError(self._key)
+            raise AttributeError(asked)
+
+    for error_key in (*range(256), "not a tag"):
+        with pytest.raises(s.CollateralDenied, match="^the_reason_given$"):
+            s._name(Holder(error_key), which, "the_reason_given")
 
 
 def test_tcb_component_validates_appraisal_packet_and_identifiers():
