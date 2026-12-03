@@ -17,6 +17,14 @@
 
 ### Changed
 
+- **Breaking: Level 0 now rejects unsigned plain TRACE records (trace-spec #668).**
+  TR-SIG-005 still reports a missing signature as `UNVERIFIED`, but the
+  conformance policy counts it as a failure from Level 0. A record that
+  previously passed Level 0 without a signature now fails verification and
+  `report --fail-under 0`. Producers must sign the claim with a verifiable key
+  before seeking any conformance level. The unsigned examples and historical
+  schema-valid vectors remain useful for inspecting claim shape, but they no
+  longer demonstrate a passing Level 0 verdict.
 - **Breaking: TR-ANC-002 requires the registry entry (trace-spec#464).** `--entry`
   takes one Anchor Format §4 line, and `run()` and `tr_anc.check()` take `entry`.
   The receipt's `merkle_root` and `leaf_count` must equal the entry's; with no entry,

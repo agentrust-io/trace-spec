@@ -47,7 +47,12 @@ pytest -m level0
 pytest --tb=short -x
 ```
 
-Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads a JSON vector or builds a signed record in memory. The fixture names match the level they cover: `valid_level0`, `signed_eat_fixture`, `trust_record`.
+Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads
+a JSON vector or builds a signed record in memory. Imported names such as
+`valid_level0` describe schema-valid claim fields, not a passing conformance
+verdict: that fixture is unsigned and fails Level 0. Use a signed fixture such
+as `signed_eat_fixture` or `trust_record` when the test needs a passing signature
+check.
 
 A passing run looks like:
 

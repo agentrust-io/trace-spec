@@ -1,21 +1,24 @@
-# TRACE v0.2 example Trust Records
+# TRACE v0.2 claim examples
 
-Each file in this directory is a canonical TRACE v0.2 Trust Record that validates
-as-is against `schema/trace-claim.json` (no preprocessing, no comment stripping).
+Each top-level JSON file in this directory is a TRACE v0.2 claim-shape example that
+validates as-is against `schema/trace-claim.json` (no preprocessing, no comment
+stripping). These five files are unsigned and do not pass conformance at any level.
 
-These records are unsigned, so they are **Level 0** artifacts: they show the record
-shape and the claim set, not a cryptographically verifiable record. Check them with
+To see the Level 0 failure on an archived example, run:
 
 ```bash
-pip install agentrust-trace-tests
-trace-tests verify --record examples/amd-sev-snp.json --level 0
+python -m pip install ./conformance
+trace-tests verify --record examples/amd-sev-snp.json --level 0 --max-age 2147483647
 ```
 
-At `--level 1` and above every one of them fails `TR-SIG-005` by design, because
-Level 1 requires a signature and `TR-SIG` fails closed. Signed records are produced
-by cmcp at runtime; see [docs/quickstart.md](../docs/quickstart.md) to sign your own.
-`TR-ENV-002` also enforces a 24-hour maximum record age, so pass `--max-age` when
-checking any archived record, including these.
+The command exits 1: `TR-SIG-005` reports the missing signature as `UNVERIFIED`,
+and the Level 0 verdict is `FAIL`. These examples show the claim fields, not
+cryptographically verifiable Trust Records. Use `agentrust_trace.sign_record()`
+with a signing key to produce a signed record; see
+[docs/quickstart.md](../docs/quickstart.md). The verifier also checks every other
+requirement for the requested level. `TR-ENV-002` enforces a 24-hour maximum
+record age by default, so an archived example needs an explicit `--max-age` to
+isolate its signature result.
 
 - `intel-tdx.json`: Intel TDX example.
 - `amd-sev-snp.json`: AMD SEV-SNP example.
