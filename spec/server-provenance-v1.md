@@ -157,6 +157,7 @@ normalized behavioral hints under a new signed format identifier.
    match both to `attestation`, and prove that the evidence binds `cnf.jwk`. Missing,
    invalid, mismatched or unbound evidence MUST reject `tee-attested`; it MUST NOT be
    accepted from the runtime-shaped object or downgraded to another successful kind.
+   <!-- CHANGED: GHSA-9g4j-f64j-9jmw - require independent TEE evidence and provenance-key binding -->
 
 Step 5 is the one that catches a live attack and the one most likely to be skipped, because
 it requires the consumer to hash what it received rather than trust what it read.

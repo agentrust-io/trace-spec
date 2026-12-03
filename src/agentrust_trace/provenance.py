@@ -299,8 +299,8 @@ def _check_structure(
     if kind == "tee-attested":
         if attestation is None:
             raise ProvenanceError(
-                "kind='tee-attested' without attestation evidence is the claim without the "
-                "thing that backs it"
+                "kind='tee-attested' requires attestation metadata for comparison with "
+                "independently verified platform evidence"
             )
         # Same model TRACE v0.2 §3.1 `runtime` uses -- one shape, one place it's
         # checked. Rejects wrong types, missing fields, unknown platform, bad
@@ -313,21 +313,19 @@ def _check_structure(
             ) from exc
         # Shape-valid isn't the same as a hardware root. "software-only" is a
         # legitimate RuntimeInfo value elsewhere (an honestly non-attested Trust
-        # Record), but §1 defines tee-attested as attestation "from inside a TEE",
-        # and docs/platforms/index.md documents software-only as no hardware
-        # assurance at all -- so here it's still the claim without the backing,
-        # just shape-valid instead of null or malformed.
+        # Record), but §1 requires authenticated TEE evidence and
+        # docs/platforms/index.md documents software-only as no hardware
+        # assurance. A shape-valid software-only claim cannot qualify.
         if validated.platform == "software-only":
             raise ProvenanceError(
                 "kind='tee-attested' attestation names platform='software-only', which "
                 "TRACE v0.2 §3.1 and docs/platforms/index.md document as carrying no "
-                "hardware assurance -- the claim without the thing that backs it, in "
-                "shape-valid clothing"
+                "hardware assurance"
             )
     elif attestation is not None:
         raise ProvenanceError(
-            f"kind={kind!r} carries attestation evidence. Evidence that is present but "
-            "not claimed invites a consumer to read it as an attestation that was made."
+            f"kind={kind!r} carries attestation metadata. Metadata on a kind that does "
+            "not claim it invites a consumer to mistake it for verified platform evidence."
         )
     # Decided by value (spec/trace-v0.2.md §3.2.2, spec/server-provenance-v1.md §3, #485):
     # RFC 8785 writes 1760000000, 1760000000.0 and 1.76e9 as the same canonical bytes, so a
@@ -426,8 +424,8 @@ def build_record(
 
     Raises rather than emitting a record that cannot mean anything: an identity
     with neither an artifact nor an endpoint identifies nothing, and a
-    ``tee-attested`` record without attestation metadata is the claim without the
-    thing that backs it.
+    ``tee-attested`` record without attestation metadata cannot be compared with
+    independently authenticated platform evidence.
     """
     if kind not in KINDS:
         raise ProvenanceError(f"kind {kind!r} is not one of {', '.join(KINDS)}")

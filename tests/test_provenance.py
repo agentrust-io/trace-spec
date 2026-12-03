@@ -173,13 +173,13 @@ def test_endpoint_url_without_a_key_digest_is_refused() -> None:
 
 
 def test_tee_attested_without_evidence_is_refused() -> None:
-    with pytest.raises(ProvenanceError, match="without the thing that backs it"):
+    with pytest.raises(ProvenanceError, match="requires attestation metadata"):
         _record(kind="tee-attested")
 
 
 def test_evidence_without_the_matching_kind_is_refused() -> None:
     """Evidence present but not claimed invites a reader to assume it was checked."""
-    with pytest.raises(ProvenanceError, match="not claimed"):
+    with pytest.raises(ProvenanceError, match="does not claim it"):
         _record(attestation={"platform": "intel-tdx"})
 
 
@@ -488,7 +488,7 @@ def test_evidence_without_the_claim_is_refused_by_the_verifier() -> None:
     """The mirror case: attestation present on a kind that does not claim it."""
     key = generate_key()
     signed = sign_record(_forged(attestation={"format": "sev-snp", "quote": "..."}), key)
-    with pytest.raises(ProvenanceError, match="attestation evidence"):
+    with pytest.raises(ProvenanceError, match="attestation metadata"):
         verify_record(signed, key_to_jwk(key))
 
 
@@ -1060,7 +1060,7 @@ def test_non_tee_record_rejects_any_non_null_attestation(bogus_attestation: obje
     The empty object passed the post-#325 guard. Other falsy non-null values
     were already refused and remain regression coverage.
     """
-    with pytest.raises(ProvenanceError, match="attestation evidence"):
+    with pytest.raises(ProvenanceError, match="attestation metadata"):
         _record(attestation=bogus_attestation)
 
 
@@ -1141,7 +1141,7 @@ def test_the_verifier_rejects_a_non_null_attestation_on_a_non_tee_record(
 ) -> None:
     key = generate_key()
     signed = sign_record(_forged(attestation=bogus_attestation), key)
-    with pytest.raises(ProvenanceError, match="attestation evidence"):
+    with pytest.raises(ProvenanceError, match="attestation metadata"):
         verify_record(signed, key_to_jwk(key))
 
 
