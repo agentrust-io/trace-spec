@@ -11,10 +11,14 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
+from referencing import Registry, Resource
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 
 from trace_tests.result import Finding, Status
 
 _SCHEMA_NAME = "trace-claim.json"
+_LOCAL_SCHEMA_URI = "urn:agentrust:trace:packaged-schema"
 
 
 def _schema_resource() -> Traversable:
@@ -30,7 +34,27 @@ def _validator() -> Any:
     with _schema_resource().open("r", encoding="utf-8") as stream:
         schema = json.load(stream)
     Draft202012Validator.check_schema(schema)
+    _preflight_references(schema)
     return Draft202012Validator(schema)
+
+
+def _preflight_references(schema: Any) -> None:
+    """Resolve every schema reference, including branches a record may not visit."""
+    schema_uri = _LOCAL_SCHEMA_URI
+    if isinstance(schema, dict):
+        schema_uri = schema.get("$id") or _LOCAL_SCHEMA_URI
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    resolver = Registry().with_resource(schema_uri, resource).resolver(base_uri=schema_uri)
+    pending = [schema]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            for keyword in ("$ref", "$dynamicRef"):
+                if keyword in node:
+                    resolver.lookup(node[keyword])
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
 
 
 def _pointer(parts: Any) -> str:
@@ -61,7 +85,7 @@ def check(trace: dict[str, Any]) -> list[Finding]:
     """Return a deterministic finding for every whole-record schema violation."""
     try:
         errors = sorted(_validator().iter_errors(trace), key=_error_key)
-    except (OSError, UnicodeError, json.JSONDecodeError, SchemaError):
+    except (OSError, UnicodeError, json.JSONDecodeError, SchemaError, Unresolvable):
         return [
             Finding(
                 "TR-ENV-007",

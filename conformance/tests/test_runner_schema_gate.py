@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from trace_tests.modules import tr_schema
 from trace_tests.result import Finding
 from trace_tests.runner import _run_levels, run
 
@@ -21,6 +24,130 @@ def _resign(record: dict[str, Any], key: Ed25519PrivateKey) -> None:
 
 def _schema_findings(results: dict[str, list[Finding]]) -> list[Finding]:
     return [finding for finding in results["TR-ENV"] if finding.code == "TR-ENV-007"]
+
+
+def _packaged_schema() -> dict[str, Any]:
+    schema_path = Path(__file__).resolve().parents[1] / "schemas" / "trace-claim.json"
+    return cast(dict[str, Any], json.loads(schema_path.read_text(encoding="utf-8")))
+
+
+@pytest.fixture
+def use_schema_file(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Path], None]]:
+    """Isolate the cached validator while exercising a schema resource on disk."""
+    tr_schema._validator.cache_clear()
+
+    def set_schema_file(path: Path) -> None:
+        monkeypatch.setattr(tr_schema, "_schema_resource", lambda: path)
+
+    yield set_schema_file
+    tr_schema._validator.cache_clear()
+
+
+def _assert_schema_resource_failure() -> None:
+    record, _key = _build_signed_cmcp_record()
+    findings = _schema_findings(run(record, "cmcp-runtime", 0))
+    assert len(findings) == 1
+    assert findings[0].failed()
+    assert "schema is unavailable or invalid" in findings[0].message
+
+
+def test_missing_schema_resource_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    use_schema_file(tmp_path / "absent-trace-claim.json")
+    _assert_schema_resource_failure()
+
+
+def test_non_json_schema_resource_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text("{not valid JSON", encoding="utf-8")
+    use_schema_file(schema_path)
+    _assert_schema_resource_failure()
+
+
+def test_non_utf8_schema_resource_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_bytes(b"\xff")
+    use_schema_file(schema_path)
+    _assert_schema_resource_failure()
+
+
+def test_unresolved_schema_reference_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    schema = _packaged_schema()
+    schema["properties"]["model"] = {"$ref": "#/$defs/missing-model"}
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    use_schema_file(schema_path)
+    _assert_schema_resource_failure()
+
+
+def test_unvisited_optional_schema_reference_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    record, _key = _build_signed_cmcp_record()
+    assert "rim_uri" not in record["trace"]["runtime"]
+    schema = _packaged_schema()
+    schema["properties"]["runtime"]["properties"]["rim_uri"] = {
+        "$ref": "#/$defs/missing-rim-uri"
+    }
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    use_schema_file(schema_path)
+
+    findings = _schema_findings(run(record, "cmcp-runtime", 0))
+
+    assert len(findings) == 1
+    assert findings[0].failed()
+    assert "schema is unavailable or invalid" in findings[0].message
+
+
+def test_deeply_nested_record_returns_schema_failure() -> None:
+    record, _key = _build_signed_cmcp_record()
+    nested: Any = "leaf"
+    for _ in range(1500):
+        nested = {"x": nested}
+    record["trace"]["cnf"]["jwk"]["deep"] = nested
+
+    findings = tr_schema.check(record["trace"])
+
+    assert len(findings) == 1
+    assert findings[0].failed()
+    assert "nests too deeply" in findings[0].message
+
+
+def test_schema_gate_reports_all_independent_violations_in_stable_path_order() -> None:
+    record, _key = _build_signed_cmcp_record()
+    trace = record["trace"]
+    trace["model"]["provider"] = 7
+    trace["runtime"]["platform"] = "out-of-schema"
+
+    findings = tr_schema.check(trace)
+
+    assert [finding.message for finding in findings] == [
+        "TR-ENV-007: schema violation: type constraint at "
+        "/properties/model/properties/provider/type failed",
+        "TR-ENV-007: schema violation: enum constraint at "
+        "/properties/runtime/properties/platform/enum failed",
+    ]
+    assert all(finding.failed() for finding in findings)
+
+
+def test_schema_findings_precede_handwritten_env_findings() -> None:
+    record, key = _build_signed_cmcp_record()
+    record["trace"]["model"]["provider"] = 7
+    _resign(record, key)
+
+    results = run(record, "cmcp-runtime", 0)
+
+    assert [finding.code for finding in results["TR-ENV"][:2]] == ["TR-ENV-007", "TR-ENV-001"]
+    assert results["TR-ENV"][0].failed()
+    assert all(finding.passed() for finding in results["TR-SIG"])
 
 
 @pytest.mark.parametrize("level", [0, 1, 2])

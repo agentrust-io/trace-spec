@@ -17,6 +17,13 @@
 
 ### Changed
 
+- **Breaking: TR-ENV-007 checks the complete TRACE claim against the packaged
+  TRACE v0.2 schema at every conformance level (trace-spec #666).** A record that
+  previously passed Level 0 can now fail for a schema violation not covered by
+  the individual checks, such as a forbidden root member or an invalid JWK
+  extension value. Producers must make the claim schema-valid before
+  seeking conformance. Missing or invalid schema resources and unresolved
+  references fail closed; findings omit record-controlled values and member names.
 - **Breaking: TR-ANC-002 requires the registry entry (trace-spec#464).** `--entry`
   takes one Anchor Format §4 line, and `run()` and `tr_anc.check()` take `entry`.
   The receipt's `merkle_root` and `leaf_count` must equal the entry's; with no entry,
