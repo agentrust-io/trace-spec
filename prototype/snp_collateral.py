@@ -146,10 +146,12 @@ def _name(holder: Any, which: str, reason: str) -> x509.Name:
     """A certificate's or a CRL's issuer or subject; one the library cannot read is denied.
 
     The library reads a name when it is asked for, not when the certificate or the CRL loads.
+    Its releases from 42 to 49 raise KeyError then, for a value tagged INTEGER as for most other
+    tags.
     """
     try:
         name: x509.Name = getattr(holder, which)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, KeyError) as exc:
         raise CollateralDenied(reason) from exc
     return name
 
@@ -230,7 +232,8 @@ def appraise_collateral(
     if version < 2:
         raise CollateralDenied("platform_evidence_format")
 
-    # Product line: VCEK issuer, ASK subject and issuer, pinned ARK and CPUID must agree.
+    # Product line: VCEK issuer, ASK subject and issuer and the pinned ARK must agree, and from
+    # report version 3 the CPUID as well.
     # Each name is read through _name first; a plain read below repeats one that has succeeded.
     issuer = _cn(_name(vcek, "issuer", "platform_evidence_format"))
     if not issuer.startswith("SEV-") or issuer[4:] not in PRODUCTS:

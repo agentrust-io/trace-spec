@@ -367,8 +367,10 @@ def _time(value: Any, name: str) -> int:
 def _cn(cert: x509.Certificate) -> str:
     try:
         names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
-    except (ValueError, TypeError):
-        # The library reads a name when it is asked for, not when the certificate loads.
+    except (ValueError, TypeError, KeyError):
+        # The library reads a name when it is asked for, not when the certificate loads. Its
+        # releases from 42 to 49 raise KeyError then, for a value tagged INTEGER as for most
+        # other tags.
         return ""
     return str(names[0].value) if len(names) == 1 else ""
 
@@ -437,13 +439,13 @@ def _crl(
         # The library reads a name when it is asked for, not when the CRL loads. Ask here, so a
         # CRL whose issuer cannot be read is refused like one that does not load.
         crl_issuer = crl.issuer
-    except (ValueError, TypeError, x509.InvalidVersion) as exc:
+    except (ValueError, TypeError, KeyError, x509.InvalidVersion) as exc:
         raise CollateralDenied(f"{name}_format") from exc
     try:
         signed = crl_issuer == issuer.subject and crl.is_signature_valid(
             issuer.public_key()  # type: ignore[arg-type]
         )
-    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+    except (ValueError, TypeError, KeyError, UnsupportedAlgorithm) as exc:
         # Its subject or its key cannot be read, or the key is of a kind that signs nothing.
         raise CollateralDenied(f"{name}_signature") from exc
     if not signed:

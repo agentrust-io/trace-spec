@@ -465,12 +465,27 @@ def test_unpinned_root_is_rejected():
     denied("tcb_info_chain", run, s, STANDARD, root=other)
 
 
+# A Diffie-Hellman public key as a SubjectPublicKeyInfo: a 512-bit modulus, generator 2. Written
+# out, not generated, so that the case does not depend on the library still generating one: the
+# library deprecates Diffie-Hellman over finite fields.
+_DH_PUBLIC_KEY = bytes.fromhex(
+    "30819b305306092a864886f70d0103013046024100c866cc18120bcad407718b5c0b529c1a98c10c"
+    "d9e4975d54a08c8ba9e312c8e421995f3e8a778ced94e7f7feb036a82221ec425804768590c3403b"
+    "be08593dcf020102034400024100c369fce5742e3f1554f0234919824304be32874e11b9575f61ae"
+    "9c709c4891143ad7b462ba161dcb393a17139a4c310457738902d86f7e80478c665df493a42b"
+)
+
+
 @pytest.mark.parametrize("name", ["pck_crl", "root_ca_crl"])
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
         ("crl_version_0", "format"),
         ("crl_version_2", "format"),
+        ("crl_version_3", "format"),
+        ("crl_version_127", "format"),
+        ("crl_version_128", "format"),
+        ("crl_version_255", "format"),
         ("crl_issuer_as_integer", "format"),
         ("crl_issuer_as_bit_string", "format"),
         ("crl_this_update_in_year_0", "format"),
@@ -481,6 +496,7 @@ def test_unpinned_root_is_rejected():
         ("issuer_key_of_unknown_algorithm", "signature"),
         ("issuer_key_x25519", "signature"),
         ("issuer_key_x448", "signature"),
+        ("issuer_key_dh", "signature"),
         # Denied at the parent commit as well. Held here because the lines that deny them changed.
         ("crl_not_der", "format"),
         ("crl_signed_by_another_key", "signature"),
@@ -501,20 +517,26 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
 ) -> None:
     """A CRL, its issuer certificate or the time it is checked at is changed: deny, do not raise.
 
-    The library refuses a CRL version next to the valid one on load, with x509.InvalidVersion and
-    not a ValueError. It reads a name only when asked: with the tag of the common name's value
-    changed to INTEGER or to BIT STRING the CRL or the certificate still loads, and reading the
-    name raises ValueError or TypeError. It loads an update time in year 0000 and raises
-    ValueError when asked for it. Reading a key raises ValueError for a point off its curve and
-    UnsupportedAlgorithm for an algorithm the library does not know, and verifying under an
-    X25519 or an X448 key, which sign nothing, raises TypeError.
+    The library refuses a CRL version of 0, 2, 3, 127, 128 or 255 on load, with
+    x509.InvalidVersion and not a ValueError. 0 and 2 are the ones next to the valid one. 127 is
+    the largest that one byte holds, the number being signed, so 128 is the first that takes two
+    bytes. 255 is the last the library answers so: for 256 it raises ValueError. It reads a name
+    only when asked: with the tag of the common name's value changed to INTEGER or to BIT STRING
+    the CRL or the certificate still loads, and reading the name raises ValueError or TypeError,
+    and for the INTEGER KeyError in the library's releases from 42 to 49. It loads an update time
+    in year 0000 and raises ValueError when asked for it. Reading a key raises ValueError for a
+    point off its curve and UnsupportedAlgorithm for an algorithm the library does not know, and
+    verifying under an X25519, an X448 or a Diffie-Hellman key, which sign nothing, raises
+    TypeError.
 
     The changes after the comment are denied at the parent commit as well, each with the reason
     it has here. They are here so that the reason does not move.
     """
+    import warnings
     from datetime import timedelta
 
-    from cryptography.hazmat.primitives.asymmetric import x448, x25519
+    from cryptography.hazmat.primitives.asymmetric import dh, x448, x25519
+    from cryptography.utils import CryptographyDeprecationWarning
 
     now = datetime(2026, 9, 30, 5, 0, tzinfo=UTC)
     root_key = ec.generate_private_key(ec.SECP256R1())
@@ -551,6 +573,18 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
     def with_byte(der: bytes, index: int, value: int) -> bytes:
         return der[:index] + bytes([value]) + der[index + 1 :]
 
+    def signed_part_changed(
+        der: bytes, signed: bytes, old: bytes, new: bytes, signer: ec.EllipticCurvePrivateKey
+    ) -> bytes:
+        """The certificate or CRL with `old` replaced by `new` in its signed part, signed again."""
+        assert signed.count(old) == 1
+        header = 2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F)
+        changed = _der_tlv(0x30, signed[header:].replace(old, new))
+        rest = der[der.index(signed) + len(signed) :]
+        algorithm = rest[: 2 + rest[1]]
+        signature = signer.sign(changed, ec.ECDSA(hashes.SHA256()))
+        return _der_tlv(0x30, changed + algorithm + _der_tlv(0x03, b"\x00" + signature))
+
     def signed_again(
         made: x509.CertificateRevocationList,
         old: bytes,
@@ -559,14 +593,7 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
     ) -> bytes:
         """The CRL with `old` replaced by `new` in its signed part, then signed again."""
         der = made.public_bytes(serialization.Encoding.DER)
-        signed = made.tbs_certlist_bytes
-        assert signed.count(old) == 1
-        header = 2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F)
-        changed = _der_tlv(0x30, signed[header:].replace(old, new))
-        rest = der[der.index(signed) + len(signed) :]
-        algorithm = rest[: 2 + rest[1]]
-        signature = signer.sign(changed, ec.ECDSA(hashes.SHA256()))
-        return _der_tlv(0x30, changed + algorithm + _der_tlv(0x03, b"\x00" + signature))
+        return signed_part_changed(der, made.tbs_certlist_bytes, old, new, signer)
 
     issuer = certificate(ca_key.public_key())
     crl = revocation_list()
@@ -586,11 +613,16 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
     common_name = b"\x0c\x10Synthetic PCK CA"
     assert crl_der.count(common_name) == 1 and issuer_der.count(common_name) == 1
     if change.startswith("crl_version_"):
-        # The version is the first field of the signed part.
+        # The version is the first field of the signed part. A number up to 127 is one byte,
+        # changed in place. 128 to 255 take two, so the signed part is written and signed again.
         signed = crl.tbs_certlist_bytes
         start = crl_der.index(signed) + (2 if signed[1] < 0x80 else 2 + (signed[1] & 0x7F))
         assert crl_der[start : start + 3] == b"\x02\x01\x01"
-        crl_der = with_byte(crl_der, start + 2, int(change.removeprefix("crl_version_")))
+        version = int(change.removeprefix("crl_version_"))
+        if version < 128:
+            crl_der = with_byte(crl_der, start + 2, version)
+        else:
+            crl_der = signed_again(crl, b"\x02\x01\x01", bytes([0x02, 0x02, 0x00, version]))
     elif change.startswith("crl_issuer_"):
         tag = name_tag[change.removeprefix("crl_issuer_")]
         crl_der = with_byte(crl_der, crl_der.index(common_name), tag)
@@ -637,6 +669,14 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
         ec_public_key = bytes.fromhex("06072a8648ce3d0201")  # id-ecPublicKey, 1.2.840.10045.2.1
         assert issuer_der.count(ec_public_key) == 1
         issuer_der = with_byte(issuer_der, issuer_der.index(ec_public_key) + 8, 0x7F)
+    elif change == "issuer_key_dh":
+        # The library's builder takes no DH key: the key is replaced in a certificate it wrote.
+        ec_key = ca_key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        issuer_der = signed_part_changed(
+            issuer_der, issuer.tbs_certificate_bytes, ec_key, _DH_PUBLIC_KEY, root_key
+        )
     else:
         kind = {
             "issuer_key_x25519": x25519.X25519PrivateKey,
@@ -646,9 +686,14 @@ def test_crl_denies_a_crl_or_an_issuer_the_library_cannot_read(
             serialization.Encoding.DER
         )
 
-    denied(
-        f"{name}_{reason}", t._crl, crl_der, x509.load_der_x509_certificate(issuer_der), at, name
-    )
+    loaded = x509.load_der_x509_certificate(issuer_der)
+    with warnings.catch_warnings():
+        if change == "issuer_key_dh":
+            # From 50.0.0 the library gives its deprecation warning when it reads such a key.
+            warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+            # The key is written out above and not generated: hold that it is read as one.
+            assert isinstance(loaded.public_key(), dh.DHPublicKey)
+        denied(f"{name}_{reason}", t._crl, crl_der, loaded, at, name)
 
 
 @pytest.mark.parametrize(
@@ -663,7 +708,8 @@ def test_cn_is_empty_for_a_subject_the_library_cannot_read(tag: int, common_name
     """A certificate whose subject raises when read has no common name; _cn must not raise.
 
     The tag of the common name's value: UTF8String as built, then INTEGER, which reading the
-    subject answers with ValueError, and BIT STRING, which it answers with TypeError.
+    subject answers with ValueError, or with KeyError in the library's releases from 42 to 49,
+    and BIT STRING, which it answers with TypeError.
     """
     from datetime import timedelta
 
@@ -686,6 +732,135 @@ def test_cn_is_empty_for_a_subject_the_library_cannot_read(tag: int, common_name
     at = der.index(value)
     changed = x509.load_der_x509_certificate(der[:at] + bytes([tag]) + der[at + 1 :])
     assert t._cn(changed) == common_name
+
+
+# Each key a tag of one byte could give, and one that is not a number.
+_ERROR_KEYS = (*range(256), "not a tag")
+
+
+class _KeyErrorOn:
+    """A certificate, a CRL or a name, except that reading one attribute of it raises KeyError.
+
+    The library's releases from 42 to 49 raise KeyError when they read a name whose value is
+    tagged INTEGER, as for most other tags, where 50.0.0 to 51.0.0 raise ValueError. This stands
+    in for one of the former, so that the handlers are held whichever release is installed. In
+    those releases the key is the value's tag, 2 in the cases that feed a real INTEGER. The tests
+    that use this give it each of _ERROR_KEYS in turn, which is more than the library raises, so
+    that no handler passes by catching KeyError for some keys only.
+    """
+
+    def __init__(self, holder: object, attribute: str, key: object) -> None:
+        self._holder, self._attribute, self._key = holder, attribute, key
+
+    def __getattr__(self, asked: str) -> object:
+        if asked == self._attribute:
+            raise KeyError(self._key)
+        return getattr(self._holder, asked)
+
+
+class _KeyErrorOnEq:
+    """A name, except that comparing it with another raises KeyError."""
+
+    def __init__(self, key: object) -> None:
+        self._key = key
+
+    def __eq__(self, other: object) -> bool:
+        raise KeyError(self._key)
+
+
+def test_cn_is_empty_for_a_subject_whose_read_raises_key_error() -> None:
+    """_cn must not raise for a subject the library answers with KeyError: no common name."""
+    for error_key in _ERROR_KEYS:
+        unread = _KeyErrorOn(object(), "subject", error_key)
+        assert t._cn(unread) == "", error_key  # type: ignore[arg-type]
+
+
+def test_cn_is_empty_for_a_subject_whose_search_raises_key_error() -> None:
+    """_cn must not raise when the search of the subject for its common name raises KeyError.
+
+    The handler that catches KeyError around the read of the subject holds that search as well.
+    Whether any release of the library raises KeyError from it was not measured; a handler that
+    caught it around the read only would pass without this case.
+    """
+    from types import SimpleNamespace
+
+    for error_key in _ERROR_KEYS:
+        subject = _KeyErrorOn(object(), "get_attributes_for_oid", error_key)
+        assert t._cn(SimpleNamespace(subject=subject)) == "", error_key  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["pck_crl", "root_ca_crl"])
+@pytest.mark.parametrize(
+    ("raises", "reason"),
+    [
+        ("crl_issuer", "format"),
+        ("issuer_subject", "signature"),
+        # Not the read of a name: what else the two handlers that catch KeyError hold.
+        ("crl_load", "format"),
+        ("names_compared", "signature"),
+        ("issuer_key", "signature"),
+        ("crl_verification", "signature"),
+    ],
+)
+def test_crl_denies_a_step_that_raises_key_error(
+    monkeypatch: pytest.MonkeyPatch, raises: str, reason: str, name: str
+) -> None:
+    """A valid CRL under its issuer, with one step of _crl raising KeyError: deny, do not raise.
+
+    The CRL's issuer is read where the CRL loads, so it is denied as the CRL's format; the issuer
+    certificate's subject is read where the signature is checked, so it is denied as that. Those
+    are the two reads of a name. The handlers that catch KeyError around them hold four steps
+    more: the first the load of the CRL, the second the comparison of the two names, the read of
+    the issuer's key and the verification. Whether any release of the library raises KeyError
+    from one of the four was not measured; a handler that caught it around the two reads only
+    would pass without their cases.
+    """
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    now = datetime(2026, 9, 30, 5, 0, tzinfo=UTC)
+    key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic PCK CA")])
+    issuer = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(2)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    crl_der = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(ca_name)
+        .last_update(now - timedelta(hours=1))
+        .next_update(now + timedelta(days=7))
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.DER)
+    )
+    at = int(now.timestamp())
+    assert t._crl(crl_der, issuer, at, name).issuer == ca_name
+
+    # What raises: the loader, an attribute of the CRL, or an attribute of the issuer certificate.
+    of_the_crl = {"crl_issuer": "issuer", "crl_verification": "is_signature_valid"}.get(raises)
+    of_the_issuer = {"issuer_subject": "subject", "issuer_key": "public_key"}.get(raises)
+    load = x509.load_der_x509_crl
+    for error_key in _ERROR_KEYS:
+
+        def loader(raw: bytes, error_key: object = error_key) -> object:
+            # _crl loads the CRL itself: the loader raises, or hands it a CRL or a stand-in for one.
+            if raises == "crl_load":
+                raise KeyError(error_key)
+            if raises == "names_compared":
+                return SimpleNamespace(issuer=_KeyErrorOnEq(error_key))
+            crl = load(raw)
+            return _KeyErrorOn(crl, of_the_crl, error_key) if of_the_crl else crl
+
+        given = _KeyErrorOn(issuer, of_the_issuer, error_key) if of_the_issuer else issuer
+        with monkeypatch.context() as patch:
+            patch.setattr(x509, "load_der_x509_crl", loader)
+            denied(f"{name}_{reason}", t._crl, crl_der, given, at, name)
 
 
 def test_collateral_for_another_platform_is_rejected():
