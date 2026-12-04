@@ -43,6 +43,10 @@ Only the second can make a position independently established. A proof whose dig
 all agree and whose signatures verify under the key it carries is consistent with
 itself, and anyone holding a key can produce one. Case `05` is that proof.
 
+The relying party's copy is taken to be the sequence as published over the positions it
+covers: a position it does not list was not published. A slot at such a position
+disagrees with the copy and is a contradiction, whichever key signed it.
+
 ## The proof
 
 | Member | What it is |
@@ -86,7 +90,7 @@ own copy holds at that position.
 
 `02` is another record carrying `01`'s entry byte for byte, presented with `01`'s
 proof. The commitment recomputes, so a check that stopped there would pass it. The
-binding commits `01`'s digest, not `02`'s, and that is a contradiction in the record.
+binding commits `01`'s digest, not `02`'s, and that is a contradiction against the entry.
 
 `03` carries a real commitment whose proof the verifier is never handed. The entry is
 absent. That is not a finding against the record, and it is a different answer from

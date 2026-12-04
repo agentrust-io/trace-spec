@@ -30,7 +30,10 @@ import jsonschema
 import pytest
 import rfc8785
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 
 from agentrust_trace.sign import JCS_SAFE_INTEGER, _canonical_bytes
 
@@ -208,6 +211,16 @@ def _proof_is_usable(proof: dict) -> bool:
     if any(
         not isinstance(binding.get(k), str) or binding.get(k) == ""
         for k in _REQUIRED_BINDING_STRINGS
+    ):
+        return False
+    # The binding names the algorithm of both digests it carries. One this verifier does
+    # not implement is evidence in a format it cannot read, which section 3.1.2 rule 3's
+    # second bullet makes unusable: nothing is recomputed, so there is no disagreement.
+    # Left to `_digest_matches`, an unknown prefix returns False and was reported as a
+    # contradiction, a true SHA-512 commitment included.
+    if any(
+        binding[k].partition(":")[0] not in _DIGEST_ALGORITHMS
+        for k in ("slot_commitment", "record_digest")
     ):
         return False
     committer_jwk = proof.get("committer_jwk")
@@ -391,6 +404,28 @@ def _case(name: str) -> dict:
     return _recompute(_load(name), proof, RELYING_PARTY)
 
 
+def _resign(obj: dict, signer: Ed25519PrivateKey) -> dict:
+    """`obj` re-signed by `signer` over the RFC 8785 form of everything but `signature`,
+    the way the generator signs a slot or a binding."""
+    body = {k: v for k, v in obj.items() if k != "signature"}
+    signature = signer.sign(rfc8785.dumps(body))
+    return {**body, "signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode()}
+
+
+@functools.cache
+def _generator_key(label: str) -> Ed25519PrivateKey:
+    """The generator's seed-derived key for `label`, so a test can sign as the committer
+    `relying-party.json` trusts."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen_position_commitment_vectors", GENERATOR)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    committer_key: Ed25519PrivateKey = module.key(label)
+    return committer_key
+
+
 def test_the_committed_records_are_exactly_the_declared_cases() -> None:
     assert {p.name for p in DIR.glob("0*.json")} == set(CASES)
     for case in EXPECTED["cases"].values():
@@ -550,6 +585,37 @@ def test_absence_and_contradiction_are_different_answers() -> None:
             lambda p: p["binding"].__setitem__("signature", ""),
             id="binding-signature-is-empty",
         ),
+        pytest.param(
+            lambda p: p["slot"].__setitem__("position", 8812.5),
+            id="position-is-not-integer-valued",
+        ),
+        pytest.param(
+            lambda p: p["slot"].__setitem__("position", float("nan")),
+            id="position-is-nan",
+        ),
+        pytest.param(
+            lambda p: p["slot"].__setitem__("position", float("inf")),
+            id="position-is-infinite",
+        ),
+        pytest.param(
+            # A true SHA-512 digest of this record: correct, under an algorithm this
+            # verifier does not implement.
+            lambda p: p["binding"].__setitem__(
+                "record_digest",
+                "sha512:"
+                + hashlib.sha512(
+                    _canonical_bytes(_load("01-position-established.json"))
+                ).hexdigest(),
+            ),
+            id="binding-record-digest-under-an-unsupported-algorithm",
+        ),
+        pytest.param(
+            lambda p: p["binding"].__setitem__(
+                "slot_commitment",
+                "sha512:" + hashlib.sha512(_canonical_bytes(p["slot"])).hexdigest(),
+            ),
+            id="binding-slot-commitment-under-an-unsupported-algorithm",
+        ),
     ],
 )
 def test_a_held_but_unusable_proof_is_neither_absent_nor_a_contradiction(
@@ -656,6 +722,10 @@ def test_a_forged_slot_under_the_trusted_key_id_is_a_contradiction() -> None:
     record["references"][0]["id"] = _jcs_sha256(proof["slot"])
     proof["binding"]["slot_commitment"] = record["references"][0]["id"]
     proof["binding"]["record_digest"] = _jcs_sha256(record)
+    proof["binding"] = _resign(proof["binding"], forger)
+    # Self-consistent under the key it carries: only the trusted key can refuse it.
+    assert _signed_by(proof["slot"], proof["committer_jwk"])
+    assert _signed_by(proof["binding"], proof["committer_jwk"])
     observed = _recompute(record, proof, RELYING_PARTY)
     assert observed["committer_key_independent"] is True
     assert observed["signatures_verify"] is False
@@ -678,9 +748,12 @@ def test_sha384_commitment_establishes_the_position() -> None:
 def test_an_unsupported_digest_algorithm_is_not_retried_under_sha256() -> None:
     """Section 3.1.3: 'the digest algorithm named in the prefix MUST match the
     algorithm used, and a verifier MUST reject a record whose prefix names an
-    algorithm it does not support rather than fall back to another.' A commitment
-    whose prefix names an algorithm this verifier does not implement must therefore
-    never match, even when the SHA-256 digest underneath it would have."""
+    algorithm it does not support rather than fall back to another.' Here the entry's
+    `id` names an algorithm this verifier does not implement while the binding commits
+    the SHA-256 value, so the entry and the binding disagree, and the id is not
+    retried under SHA-256. An unsupported algorithm inside the binding is a format the
+    verifier cannot read and is unusable instead
+    (`test_a_held_but_unusable_proof_is_neither_absent_nor_a_contradiction`)."""
     record = copy.deepcopy(_load("01-position-established.json"))
     proof = copy.deepcopy(_load("proof-01.json"))
     sha256_hex = record["references"][0]["id"].split(":", 1)[1]
@@ -688,6 +761,71 @@ def test_an_unsupported_digest_algorithm_is_not_retried_under_sha256() -> None:
     observed = _recompute(record, proof, RELYING_PARTY)
     assert observed["commitment_recomputes"] is False
     assert observed["verdict"] == "contradiction-commitment-mismatch"
+
+
+@pytest.mark.parametrize("mismatch", ["committer-jwk", "binding-key-id"])
+def test_a_self_supplied_key_has_to_be_the_key_the_proof_names(mismatch: str) -> None:
+    """With no key the relying party holds (`05`), the proof's own `committer_jwk` is
+    checked against the `committer_key_id` the slot and the binding name. A proof
+    signed throughout by one key that names another is not consistent with itself, so
+    it is a contradiction and not the consistency `05` earns."""
+    other_committer = _generator_key("other-committer")
+    record = copy.deepcopy(_load("05-committer-key-self-supplied.json"))
+    proof = copy.deepcopy(_load("proof-05.json"))
+    if mismatch == "committer-jwk":
+        from agentrust_trace import key_to_jwk
+
+        imposter = _generator_key("imposter")
+        proof["committer_jwk"] = key_to_jwk(imposter)
+        proof["slot"] = _resign(proof["slot"], imposter)
+        signer = imposter
+    else:
+        proof["binding"]["committer_key_id"] = "not-the-slot-key-id"
+        signer = other_committer
+    record["references"][0]["id"] = _jcs_sha256(proof["slot"])
+    proof["binding"]["slot_commitment"] = record["references"][0]["id"]
+    proof["binding"]["record_digest"] = _jcs_sha256(record)
+    proof["binding"] = _resign(proof["binding"], signer)
+    assert _signed_by(proof["slot"], proof["committer_jwk"])
+    assert _signed_by(proof["binding"], proof["committer_jwk"])
+    observed = _recompute(record, proof, RELYING_PARTY)
+    assert observed["committer_key_independent"] is False
+    assert observed["verdict"] == "contradiction-signature-invalid"
+
+
+def test_a_verifier_without_sha384_finds_case_06_unusable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Section 3.1.3 permits SHA-384, but a verifier need not implement it. One that
+    does not cannot recompute `06`, and that is an inability to check, not a finding
+    that the commitment disagrees."""
+    monkeypatch.delitem(_DIGEST_ALGORITHMS, "sha384")
+    observed = _case("06-sha384-commitment.json")
+    assert observed["proof_held"] is True
+    assert observed["verdict"] == "position-absent-proof-unusable"
+    assert observed["commitment_recomputes"] is None
+
+
+@pytest.mark.parametrize("broken", ["slot", "binding"])
+def test_each_signature_is_checked_on_its_own(broken: str) -> None:
+    """Under the key the relying party trusts, every other check passes and exactly one
+    of the two signatures is by another key. Each signature has to be checked: a
+    verifier that dropped either result would establish this position."""
+    committer, outsider = _generator_key("committer"), _generator_key("outsider")
+    record = copy.deepcopy(_load("01-position-established.json"))
+    proof = copy.deepcopy(_load("proof-01.json"))
+    if broken == "slot":
+        proof["slot"] = _resign(proof["slot"], outsider)
+        record["references"][0]["id"] = _jcs_sha256(proof["slot"])
+        proof["binding"]["slot_commitment"] = record["references"][0]["id"]
+        proof["binding"]["record_digest"] = _jcs_sha256(record)
+        proof["binding"] = _resign(proof["binding"], committer)
+    else:
+        proof["binding"] = _resign(proof["binding"], outsider)
+    observed = _recompute(record, proof, RELYING_PARTY)
+    assert observed["commitment_recomputes"] is True
+    assert observed["binds_this_record"] is True
+    assert observed["committer_key_independent"] is True
+    assert observed["signatures_verify"] is False
+    assert observed["verdict"] == "contradiction-signature-invalid"
 
 
 @pytest.mark.parametrize("position", [8812, 8812.0, 8.812e3])
@@ -775,6 +913,10 @@ def test_an_unsigned_identity_mismatch_is_reported_as_an_invalid_signature() -> 
     record["references"][0]["id"] = _jcs_sha256(proof["slot"])
     proof["binding"]["slot_commitment"] = record["references"][0]["id"]
     proof["binding"]["record_digest"] = _jcs_sha256(record)
+    proof["binding"] = _resign(proof["binding"], forger)
+    # Self-consistent under the key it carries: only the trusted key can refuse it.
+    assert _signed_by(proof["slot"], proof["committer_jwk"])
+    assert _signed_by(proof["binding"], proof["committer_jwk"])
     observed = _recompute(record, proof, RELYING_PARTY)
     assert observed["committer_key_independent"] is True
     assert observed["signatures_verify"] is False
@@ -792,6 +934,29 @@ def test_a_slot_off_the_relying_partys_sequence_is_a_contradiction() -> None:
     observed = _recompute(
         _load("01-position-established.json"), _load("proof-01.json"), relying_party
     )
+    assert observed["sequence_position_matches"] is False
+    assert observed["verdict"] == "contradiction-sequence-mismatch"
+
+
+@pytest.mark.parametrize(
+    "name,proof_name",
+    [
+        ("01-position-established.json", "proof-01.json"),
+        ("05-committer-key-self-supplied.json", "proof-05.json"),
+    ],
+)
+def test_a_position_missing_from_the_relying_partys_copy_is_a_contradiction(
+    name: str, proof_name: str
+) -> None:
+    """The relying party's copy is the sequence as published over the positions it
+    covers, so a position it does not list was not published (README, "Two inputs,
+    kept apart"). A
+    genuine slot at one is a contradiction under a trusted key and under a
+    self-supplied one alike, not a lesser outcome."""
+    proof = _load(proof_name)
+    relying_party = copy.deepcopy(RELYING_PARTY)
+    del relying_party["sequence"]["positions"][str(proof["slot"]["position"])]
+    observed = _recompute(_load(name), proof, relying_party)
     assert observed["sequence_position_matches"] is False
     assert observed["verdict"] == "contradiction-sequence-mismatch"
 

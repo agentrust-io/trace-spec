@@ -261,41 +261,15 @@ For an entry with `validation: "recompute"`:
 3. The ways the check can end MUST be kept apart:
    - The verifier cannot recompute because it does not hold the evidence. The entry is treated as absent. That is not a finding against the record, and rule 3 applies to it as it does to an entry that cannot be resolved.
    - The verifier holds evidence but cannot recompute from it: the evidence is malformed, truncated, or in a format the verifier does not implement. Nothing was recomputed, so this is neither an absence (the holder did present something) nor a contradiction (there is no disagreement to report, only an inability to check). A verifier MUST report this distinctly from both, so that a relying party can tell "nothing was held" apart from "something was held that could not be read."
-   - The recomputation runs and disagrees. That is a contradiction in the record, and a verifier MUST report it as one and MUST NOT report it as absent or unresolvable.
+   - The recomputation runs and disagrees. That is a contradiction against the entry, and a verifier MUST report it as one and MUST NOT report it as absent or unresolvable.
 
    This is the distinction [`docs/rfcs/a2a-delegation-profile.md`](../docs/rfcs/a2a-delegation-profile.md) §4.3 draws on the delegation surface, where evidence that resolves and contradicts fails and evidence that cannot be read downgrades. One sentence covering every outcome is how a verifier ends up reporting tampering as absence, or an unreadable proof as either.
 
 Rules 1 and 2 hold unchanged. A recomputation that agrees establishes the binding its relation defines and nothing more: it does not change `runtime.platform`, and the second half of rule 3 still holds, so the entry is not attested evidence of what the execution did.
 
-**What a contradiction here does and does not fail.** Stated plainly, to settle the
-three readings raised across review (trace-spec#595: does a recompute contradiction
-(a) reject the whole record under §3.3, (b) fail an appraisal the way a
-`build_provenance` contradiction does, or (c) stand as an entry-level finding the
-record's own §3.3 checks never see: the answer is (c), and this is not something a
-conformant verifier may instead choose (a) or (b) for.
+**What a contradiction here does and does not fail.** <!-- CHANGED: #321 - record-level effect of a recompute contradiction --> Stated plainly, to settle the three readings raised across review (trace-spec#595): does a recompute contradiction (a) reject the whole record under §3.3, (b) fail an appraisal the way a `build_provenance` contradiction does, or (c) stand as an entry-level finding the record's own §3.3 checks never see? The answer is (c), and this is not something a conformant verifier may instead choose (a) or (b) for.
 
-A recompute entry is still a `references` entry, so §3.1.2's own rule 3 and its
-rationale apply to it: "A reference that could invalidate a record would hand whoever
-controls the target a way to invalidate evidence they do not hold" (the paragraph
-following the four numbered rules), and rule 3's "MUST NOT reject a record because an
-entry ... cannot be resolved" extends, by that same reasoning, to an entry that
-resolves and disagrees. A contradiction here is therefore a finding against the entry,
-not grounds by itself to fail the record's §3.3 verification (a): the record's
-signature binding, freshness, and chain-of-trust checks run independently of what
-`references` holds and MUST still be run and reported on their own terms, whatever the
-entry's outcome. Nor is it (b), comparable to a `build_provenance` contradiction
-failing `appraisal.status` under §3.3.1: `references` carries no `appraisal`-like field
-of its own in this version, so a recompute contradiction has nowhere equivalent to be
-filed as a failed appraisal, and MUST NOT be reported by overloading `appraisal.status`
-or any other §3.3 result to stand in for it. What rule 3 fixes is narrower and absolute
-regardless: the contradiction MUST be surfaced as a contradiction, under the relation's
-own name, and MUST NOT be silently dropped or merged into a record-level pass. That
-leaves (c): a position-commitment contradiction is reported as itself, alongside
-whatever the record's own §3.3 checks independently conclude, and nothing about the
-record's own validity follows from it. A relying party that treats a
-position-commitment contradiction as disqualifying is applying its own policy on top
-of a conformant verifier's report, not something this section requires of the
-verifier.
+A recompute entry is still a `references` entry, so §3.1.2's own rule 3 and its rationale apply to it: "A reference that could invalidate a record would hand whoever controls the target a way to invalidate evidence they do not hold" (the paragraph beginning "Rule 3 is what makes the block safe to add"), and rule 3's "MUST NOT reject a record because an entry ... cannot be resolved" extends, by that same reasoning, to an entry that resolves and disagrees. A contradiction here is therefore a finding against the entry, not grounds by itself to fail the record's §3.3 verification (a): the record's signature binding, freshness, and chain-of-trust checks run independently of what `references` holds and MUST still be run and reported on their own terms, whatever the entry's outcome. Nor is it (b), comparable to a `build_provenance` contradiction failing `appraisal.status` under §3.3.1: `references` carries no `appraisal`-like field of its own in this version, so a recompute contradiction has nowhere equivalent to be filed as a failed appraisal, and MUST NOT be reported by overloading `appraisal.status` or any other §3.3 result to stand in for it. What rule 3 fixes is narrower and absolute regardless: the contradiction MUST be surfaced as a contradiction, under the relation's own name, and MUST NOT be silently dropped or merged into a record-level pass. That leaves (c): a position-commitment contradiction is reported as itself, alongside whatever the record's own §3.3 checks independently conclude, and nothing about the record's own validity follows from it. A relying party that treats a position-commitment contradiction as disqualifying is applying its own policy on top of a conformant verifier's report, not something this section requires of the verifier.
 
 **Unsettled, and deliberately named rather than hidden.** `retention` states an undertaking and nothing in this specification enforces it. A reference checked by resolution is worth only the ability to resolve it later, and transparency-log practice shows that gap is real rather than theoretical: a record can remain valid and become unreachable when the index that addressed it is removed. §7 open question 3 covers the same ground for `transparency` and the two should be resolved together. An entry validated by recomputation, proposed above, sits outside the resolver half of this gap: no party undertakes to retain anything, so there is no undertaking to break. It does not escape the need for bytes. Recomputing later still needs the proof, so the holder who wants the entry checked keeps the proof bytes, and a verifier handed none treats the entry as absent.
 

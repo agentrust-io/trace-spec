@@ -551,18 +551,29 @@ def _is_canonicalizable_value(value: Any) -> bool:
     same documented refusal every other value JCS has no form for gets, not an
     uncaught exception -- so there is nothing to pre-empt here that the signing
     path does not already refuse on its own.
+
+    The value is walked with an explicit stack, not by recursion: a member nested a
+    few hundred levels deep, in a record of a couple of kilobytes, would otherwise
+    raise ``RecursionError`` out of ``TrustRecord.model_validate`` instead of an answer.
     """
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return True
-    if isinstance(value, int):
-        return -JCS_SAFE_INTEGER <= value <= JCS_SAFE_INTEGER
-    if isinstance(value, float):
-        return value.is_integer() and -JCS_SAFE_INTEGER <= value <= JCS_SAFE_INTEGER
-    if isinstance(value, list):
-        return all(_is_canonicalizable_value(item) for item in value)
-    if isinstance(value, dict):
-        return all(_is_canonicalizable_value(item) for item in value.values())
-    return False
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, bool) or item is None or isinstance(item, str):
+            continue
+        if isinstance(item, int):
+            if not -JCS_SAFE_INTEGER <= item <= JCS_SAFE_INTEGER:
+                return False
+        elif isinstance(item, float):
+            if not (item.is_integer() and -JCS_SAFE_INTEGER <= item <= JCS_SAFE_INTEGER):
+                return False
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        else:
+            return False
+    return True
 
 
 class JWK(_TraceModel):

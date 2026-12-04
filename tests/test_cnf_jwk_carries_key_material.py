@@ -215,3 +215,28 @@ def test_an_extra_member_with_an_unpaired_surrogate_fails_at_signing_not_at_vali
     assert TrustRecord.model_validate(_with_jwk(jwk))  # accepted, per the parity test above
     with pytest.raises(CanonicalizationError):
         _canonical_bytes(jwk)
+
+
+@pytest.mark.parametrize(
+    "leaf,accepted",
+    [
+        pytest.param("x", True, id="canonicalizable-leaf"),
+        pytest.param(1.5, False, id="float-leaf"),
+    ],
+)
+def test_a_deeply_nested_extra_member_gets_an_answer_not_a_recursion_error(
+    leaf: Any, accepted: bool
+) -> None:
+    """An extra member 5000 arrays deep is a record of a few kilobytes. The model has to
+    accept or refuse it like any other value; before the walk was made iterative it raised
+    `RecursionError` from `TrustRecord.model_validate` at about 400 levels on Python 3.11
+    and 500 on 3.12."""
+    nested: Any = leaf
+    for _ in range(5000):
+        nested = [nested]
+    record = _with_jwk({**BASE["cnf"]["jwk"], "deep": nested})
+    if accepted:
+        assert TrustRecord.model_validate(record)
+    else:
+        with pytest.raises(pydantic.ValidationError, match="not canonicalizable"):
+            TrustRecord.model_validate(record)

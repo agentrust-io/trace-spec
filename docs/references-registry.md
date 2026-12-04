@@ -370,7 +370,7 @@ each reported separately:
    committer key is also independently held, because the sequence value and the key's
    trust are two separate facts the relying party holds on its own.
 4. **The recomputation runs and disagrees, or the proof commits another record's
-   digest.** A contradiction in the record, never reported as an absence, and never
+   digest.** A contradiction against the entry, never reported as an absence, and never
    downgraded to the lesser outcome above because the committer key happened not to
    be independently trusted.
 
