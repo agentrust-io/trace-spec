@@ -511,6 +511,8 @@ def authenticate_ak(
         exponent = _b64url_uint(keys[0]["e"], "e")
         if modulus.bit_length() < 2048 or exponent != 65537:
             raise ValueError("HCLAkPub key size or exponent")
+    except ExecutionDenied:
+        raise
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
         raise ExecutionDenied("hcl_ak") from exc
     numbers = ak.public_numbers()
@@ -539,6 +541,8 @@ def _runtime_claims(packet: dict[str, Any]) -> dict[str, Any]:
         claims = json.loads(runtime[20 : 20 + json_len], object_pairs_hook=_pairs)
         vm_id = claims["vm-configuration"]["vmUniqueId"]
         secure_boot = claims["vm-configuration"]["secure-boot"]
+    except ExecutionDenied:
+        raise
     except (KeyError, ValueError, TypeError) as exc:
         raise ExecutionDenied("hcl_vm_configuration") from exc
     if not isinstance(vm_id, str) or not re.fullmatch(
@@ -627,16 +631,11 @@ def authenticode_sha256(image: bytes) -> str:
         checksum = opt + 64
         headers_size = struct.unpack_from("<I", image, opt + 60)[0]
         table = opt + optional_size
-        if (
-            optional_size < data_dir_offset
-            or table > headers_size
-            or table > len(image)
-            or headers_size > len(image)
-        ):
+        if headers_size > len(image):
             raise ValueError("malformed PE image")
         datadir = opt + data_dir_offset
         directories = struct.unpack_from("<I", image, datadir - 4)[0]
-        if not 0 <= directories <= 16 or optional_size < data_dir_offset + directories * 8:
+        if directories > 16 or optional_size < data_dir_offset + directories * 8:
             raise ValueError("malformed PE image")
         cert_entry = datadir + 8 * 4
         cert_offset = 0

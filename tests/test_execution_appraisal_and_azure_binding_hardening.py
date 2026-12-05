@@ -208,7 +208,7 @@ def test_authenticate_ak_rejects_duplicate_json_keys(monkeypatch: pytest.MonkeyP
         + n_b64.encode("ascii")
         + b'"}]}'
     )
-    with pytest.raises(x.ExecutionDenied, match="^hcl_ak$"):
+    with pytest.raises(x.ExecutionDenied, match="^duplicate_json_key$"):
         x.authenticate_ak(_hcl_packet(dup_top_level), object())
 
     dup_jwk_key = (
@@ -218,7 +218,7 @@ def test_authenticate_ak_rejects_duplicate_json_keys(monkeypatch: pytest.MonkeyP
         + n_b64.encode("ascii")
         + b'"}]}'
     )
-    with pytest.raises(x.ExecutionDenied, match="^hcl_ak$"):
+    with pytest.raises(x.ExecutionDenied, match="^duplicate_json_key$"):
         x.authenticate_ak(_hcl_packet(dup_jwk_key), object())
 
 
@@ -233,14 +233,14 @@ def test_runtime_claims_rejects_duplicate_json_keys() -> None:
         b'{"vm-configuration":{"vmUniqueId":"not-a-uuid",'
         b'"vmUniqueId":"ca2e2e97-d879-49b7-ab25-f10ac9bd8667","secure-boot":false}}'
     )
-    with pytest.raises(x.ExecutionDenied, match="^hcl_vm_configuration$"):
+    with pytest.raises(x.ExecutionDenied, match="^duplicate_json_key$"):
         x._runtime_claims(_hcl_packet(dup_vm_id))
 
     dup_secboot = (
         b'{"vm-configuration":{"vmUniqueId":"ca2e2e97-d879-49b7-ab25-f10ac9bd8667",'
         b'"secure-boot":true,"secure-boot":false}}'
     )
-    with pytest.raises(x.ExecutionDenied, match="^hcl_vm_configuration$"):
+    with pytest.raises(x.ExecutionDenied, match="^duplicate_json_key$"):
         x._runtime_claims(_hcl_packet(dup_secboot))
 
 
@@ -501,10 +501,30 @@ def test_authenticode_sha256_accepts_zero_to_sixteen_declared_directories(magic:
         )
         assert x.authenticode_sha256(image) == expected
 
-    for directories in (17, 0xFFFFFFFF):
-        image, _ = _build_pe_image(magic=magic, cert_bytes=b"CERT" * 8, directories=directories)
-        with pytest.raises(ValueError, match="^malformed PE image$"):
-            x.authenticode_sha256(image)
+    optional_size_for_17 = (112 if magic == 0x20B else 96) + 17 * 8
+    image, _ = _build_pe_image(
+        magic=magic,
+        cert_bytes=b"CERT" * 8,
+        directories=17,
+        optional_size=optional_size_for_17,
+    )
+    with pytest.raises(ValueError, match="^malformed PE image$"):
+        x.authenticode_sha256(image)
+
+    image, _ = _build_pe_image(magic=magic, cert_bytes=b"CERT" * 8, directories=0xFFFFFFFF)
+    with pytest.raises(ValueError, match="^malformed PE image$"):
+        x.authenticode_sha256(image)
+
+
+def test_authenticode_sha256_accepts_shortened_pe32_optional_header() -> None:
+    image, expected = _build_pe_image(
+        magic=0x10B,
+        directories=4,
+        optional_size=96 + 4 * 8,
+        cert_bytes=b"CERT" * 8,
+    )
+    assert struct.unpack_from("<H", image, 0x40 + 20)[0] == 128
+    assert x.authenticode_sha256(image) == expected
 
 
 def test_authenticode_sha256_accepts_shortened_pe32plus_optional_header() -> None:
@@ -571,20 +591,23 @@ def test_authenticode_sha256_rejects_each_bounds_clause_alone(case: str) -> None
     opt, table = 0x40 + 24, 0x40 + 24 + 240
     if case == "unaligned_cert_offset":
         base = unaligned
-    elif case in (
-        "more_than_16_directories",
-        "cert_past_eof",
-        "cert_before_eof",
-        "section_in_cert",
-    ):
+    elif case in ("cert_past_eof", "cert_before_eof", "section_in_cert"):
         base = signed
     else:
         base = plain
-    image = bytearray(base)
+    if case == "more_than_16_directories":
+        image = bytearray(
+            _build_pe_image(
+                magic=0x20B,
+                cert_bytes=b"CERT" * 8,
+                directories=17,
+                optional_size=112 + 17 * 8,
+            )[0]
+        )
+    else:
+        image = bytearray(base)
     if case == "bad_mz":
         image[0:2] = b"ZM"
-    elif case == "more_than_16_directories":
-        struct.pack_into("<I", image, opt + 108, 17)
     elif case == "directories_exceed_optional_header":
         struct.pack_into("<H", image, 0x40 + 20, 144)
         struct.pack_into("<I", image, opt + 108, 5)
