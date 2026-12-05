@@ -38,7 +38,7 @@ class InclusionError(ValueError):
     """The receipt is malformed, as opposed to proving nothing."""
 
 
-_SAFE_INT = 2**53 - 1
+MAX_SAFE_INT = (1 << 53) - 1
 
 
 def _outside_profile(value: Any) -> str | None:
@@ -65,7 +65,7 @@ def _outside_profile(value: Any) -> str | None:
                 return "unpaired UTF-16 surrogate"
             continue
         if isinstance(v, int):
-            if not -_SAFE_INT <= v <= _SAFE_INT:
+            if not -MAX_SAFE_INT <= v <= MAX_SAFE_INT:
                 return "integer outside the safe-integer range -(2**53 - 1) to 2**53 - 1"
         elif isinstance(v, float):
             return f"non-integer number {v!r}"
@@ -137,7 +137,7 @@ def verify_inclusion(
         return False
     if not isinstance(leaf_count, int) or isinstance(leaf_count, bool):
         return False
-    if leaf_index < 0 or leaf_count < 1 or leaf_index >= leaf_count:
+    if not 0 <= leaf_index < leaf_count <= MAX_SAFE_INT:
         return False
 
     r = hashlib.sha256(LEAF_PREFIX + canonical_claim_bytes(claim)).digest()
@@ -188,14 +188,14 @@ def parse_proof(receipt: object) -> tuple[int, list[bytes], int | None, bytes | 
     # formatting an int past sys.get_int_max_str_digits() raises a bare ValueError,
     # which would escape the InclusionError contract callers catch.
     leaf_index = receipt["leaf_index"]
-    if type(leaf_index) is not int or not 0 <= leaf_index <= _SAFE_INT:
+    if type(leaf_index) is not int or not 0 <= leaf_index <= MAX_SAFE_INT:
         raise InclusionError(
             "receipt leaf_index must be a non-negative integer <= 2**53 - 1"
         )
 
     leaf_count = receipt.get("leaf_count")
     if "leaf_count" in receipt and (
-        type(leaf_count) is not int or not 1 <= leaf_count <= _SAFE_INT
+        type(leaf_count) is not int or not 1 <= leaf_count <= MAX_SAFE_INT
     ):
         raise InclusionError(
             "receipt leaf_count must be an integer >= 1 and <= 2**53 - 1"
@@ -270,12 +270,16 @@ def parse_entry(entry: object) -> tuple[bytes, int, str, str]:
 
     # Section 4 states the identifier rule in code points, so that no language's
     # strip(), trim() or isBlank() decides it: U+0020 alone counts as empty, and
-    # only the ASCII controls U+0000 to U+001F and U+007F are refused.
+    # ASCII controls and surrogate code points are refused explicitly.
     for key in ("producer", "batch_id"):
         val = entry[key]
         if all(ch == " " for ch in val):
             raise InclusionError(
                 f"registry entry {key} must contain a character other than U+0020 SPACE"
+            )
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in val):
+            raise InclusionError(
+                f"registry entry {key} must not contain lone UTF-16 surrogates"
             )
         if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val):
             raise InclusionError(f"registry entry {key} must not contain ASCII control characters")
@@ -287,7 +291,7 @@ def parse_entry(entry: object) -> tuple[bytes, int, str, str]:
         )
 
     leaf_count = entry["leaf_count"]
-    if type(leaf_count) is not int or not 1 <= leaf_count <= _SAFE_INT:
+    if type(leaf_count) is not int or not 1 <= leaf_count <= MAX_SAFE_INT:
         raise InclusionError(
             "registry entry leaf_count must be an integer >= 1 and <= 2**53 - 1"
         )

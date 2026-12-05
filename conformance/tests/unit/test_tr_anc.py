@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from trace_tests.inclusion import InclusionError, canonical_claim_bytes
+from trace_tests.inclusion import InclusionError, canonical_claim_bytes, verify_inclusion
 from trace_tests.modules.tr_anc import check
 from trace_tests.result import Status
 
@@ -211,8 +211,12 @@ def test_oversized_native_int_fails_tr_anc_002_instead_of_raising(
     [
         {**_RECEIPT, "leaf_index": True},
         {**_RECEIPT, "leaf_index": "0"},
+        {**_RECEIPT, "leaf_index": 0.0},
+        {**_RECEIPT, "leaf_index": 0.5},
         {**_RECEIPT, "leaf_index": -1},
         {**_RECEIPT, "leaf_index": 2**53},
+        {**_RECEIPT, "leaf_count": 1.0},
+        {**_RECEIPT, "leaf_count": 1.5},
         {**_RECEIPT, "leaf_count": 0},
         {**_RECEIPT, "leaf_count": 2**53},
         {**_RECEIPT, "leaf_index": 1, "leaf_count": 1},
@@ -229,6 +233,20 @@ def test_parse_proof_and_receipt_reject_invalid_leaf_index_or_count(
         parse_receipt(bad_receipt)
 
 
+def test_verify_inclusion_refuses_safe_integer_upper_bound_violation() -> None:
+    assert verify_inclusion({}, 2**53, [bytes(32)], 2**53 + 1, bytes(32)) is False
+
+
+def test_proof_only_receipt_with_index_outside_entry_is_malformed() -> None:
+    trace = {"transparency": "https://registry.example.org/claim/1"}
+    receipt = {"leaf_index": 1, "audit_path": []}
+    findings = check(trace, receipt=receipt, entry={**_ENTRY, "leaf_count": 1})
+    by_code = {f.code: f for f in findings}
+    assert by_code["TR-ANC-002"].status is Status.FAIL
+    assert "malformed anchor receipt" in by_code["TR-ANC-002"].message
+    assert "leaf_index 1 must be less than entry leaf_count 1" in by_code["TR-ANC-002"].message
+
+
 @pytest.mark.parametrize(
     "bad_entry",
     [
@@ -237,9 +255,11 @@ def test_parse_proof_and_receipt_reject_invalid_leaf_index_or_count(
         {**_ENTRY, "producer": "prod\n1.0"},
         {**_ENTRY, "producer": "prod\x1f1"},
         {**_ENTRY, "producer": "prod\x7f1.0"},
+        {**_ENTRY, "producer": "\ud800"},
         {**_ENTRY, "batch_id": "batch\x001"},
         {**_ENTRY, "batch_id": "batch\x1f1"},
         {**_ENTRY, "batch_id": "batch\x7f1"},
+        {**_ENTRY, "batch_id": "\udc00"},
         {**_ENTRY, "leaf_count": 2**53},
     ],
 )

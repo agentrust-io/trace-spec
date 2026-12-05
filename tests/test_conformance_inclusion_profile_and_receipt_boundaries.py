@@ -18,6 +18,7 @@ from trace_tests.inclusion import (  # type: ignore[import-untyped] # noqa: E402
     parse_entry,
     parse_proof,
     parse_receipt,
+    verify_inclusion,
 )
 
 _RECEIPT: dict[str, Any] = {
@@ -55,25 +56,32 @@ def test_canonical_claim_bytes_rejects_surrogates_and_non_string_keys(
 def test_canonical_claim_bytes_rejects_cycles_and_allows_shared_acyclic() -> None:
     import threading
 
+    def _assert_cycle_rejected(claim: dict[str, Any]) -> None:
+        caught: list[BaseException] = []
+
+        def _run_cyclic() -> None:
+            try:
+                canonical_claim_bytes(claim)
+            except BaseException as exc:
+                caught.append(exc)
+
+        worker = threading.Thread(target=_run_cyclic, daemon=True)
+        worker.start()
+        worker.join(timeout=0.25)
+        assert not worker.is_alive(), "canonical_claim_bytes hung on a circular reference"
+        assert len(caught) == 1 and isinstance(caught[0], InclusionError)
+        assert "circular reference" in str(caught[0])
+
     shared = {"k": 1}
     assert canonical_claim_bytes({"a": shared, "b": shared}) == b'{"a":{"k":1},"b":{"k":1}}'
 
     cyc_dict: dict[str, Any] = {}
     cyc_dict["self"] = cyc_dict
-    caught: list[BaseException] = []
+    _assert_cycle_rejected(cyc_dict)
 
-    def _run_cyclic() -> None:
-        try:
-            canonical_claim_bytes(cyc_dict)
-        except BaseException as exc:
-            caught.append(exc)
-
-    worker = threading.Thread(target=_run_cyclic, daemon=True)
-    worker.start()
-    worker.join(timeout=0.25)
-    assert not worker.is_alive(), "canonical_claim_bytes hung on a circular reference"
-    assert len(caught) == 1 and isinstance(caught[0], InclusionError)
-    assert "circular reference" in str(caught[0])
+    cyc_list: list[Any] = []
+    cyc_list.append(cyc_list)
+    _assert_cycle_rejected({"lst": cyc_list})
 
 
 @pytest.mark.parametrize(
@@ -81,8 +89,12 @@ def test_canonical_claim_bytes_rejects_cycles_and_allows_shared_acyclic() -> Non
     [
         ({**_RECEIPT, "leaf_index": True}, "receipt leaf_index must be a non-negative integer"),
         ({**_RECEIPT, "leaf_index": "0"}, "receipt leaf_index must be a non-negative integer"),
+        ({**_RECEIPT, "leaf_index": 0.0}, "receipt leaf_index must be a non-negative integer"),
+        ({**_RECEIPT, "leaf_index": 0.5}, "receipt leaf_index must be a non-negative integer"),
         ({**_RECEIPT, "leaf_index": -1}, "receipt leaf_index must be a non-negative integer"),
         ({**_RECEIPT, "leaf_index": 2**53}, "receipt leaf_index must be a non-negative integer"),
+        ({**_RECEIPT, "leaf_count": 1.0}, "receipt leaf_count must be an integer >= 1"),
+        ({**_RECEIPT, "leaf_count": 1.5}, "receipt leaf_count must be an integer >= 1"),
         ({**_RECEIPT, "leaf_count": 0}, "receipt leaf_count must be an integer >= 1"),
         ({**_RECEIPT, "leaf_count": -1}, "receipt leaf_count must be an integer >= 1"),
         ({**_RECEIPT, "leaf_count": 2**53}, "receipt leaf_count must be an integer >= 1"),
@@ -110,6 +122,10 @@ def test_parse_proof_without_leaf_count_rejects_leaf_index_above_safe_int() -> N
         InclusionError, match="receipt leaf_index must be a non-negative integer"
     ):
         parse_proof({"leaf_index": 2**53, "audit_path": []})
+
+
+def test_verify_inclusion_refuses_out_of_range_indices_even_if_called_directly() -> None:
+    assert verify_inclusion({}, 2**53, [bytes(32)], 2**53 + 1, bytes(32)) is False
 
 
 # Past sys.get_int_max_str_digits() (4300 by default), so repr() or str() of it
@@ -169,9 +185,11 @@ def test_canonical_claim_bytes_reports_oversized_native_int_as_inclusion_error()
         {**_ENTRY, "producer": "prod\n1.0"},
         {**_ENTRY, "producer": "prod\x1f1"},
         {**_ENTRY, "producer": "prod\x7f1.0"},
+        {**_ENTRY, "producer": "\ud800"},
         {**_ENTRY, "batch_id": "batch\x001"},
         {**_ENTRY, "batch_id": "batch\x1f1"},
         {**_ENTRY, "batch_id": "batch\x7f1"},
+        {**_ENTRY, "batch_id": "\udc00"},
         {**_ENTRY, "leaf_count": 2**53},
     ],
 )
