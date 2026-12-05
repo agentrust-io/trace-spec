@@ -132,6 +132,13 @@ class VerificationResult:
     ``runtime.measurement``, per layer, as ``agentrust_trace.platform_measurement``
     describes. It is ``not_attempted`` when no appraiser was supplied, and it never
     moves ``revocation``, the thumbprint or ``appraisal.status``.
+
+    ``trusted_key_source`` names where the signature-checking key came from.
+    ``record`` means the key came only from ``cnf.jwk`` and the result is an
+    internal-consistency diagnostic, not an authenticated-origin or section 3.3
+    verification pass. ``caller`` means the caller supplied a key; the caller must
+    establish independently that it trusts that key. This field does not make a
+    caller-supplied key a trust anchor by itself.
     """
 
     revocation: RevocationCheck
@@ -157,6 +164,8 @@ class VerificationResult:
     gone. The profile alone does not distinguish a verifier that supported only v0.2
     from one that supported v0.2 and v0.3 and met a v0.2 record.
     """
+
+    trusted_key_source: Literal["caller", "record"] = "caller"
 
 
 NO_CHECK = RevocationCheck(outcome="no_check_performed")
