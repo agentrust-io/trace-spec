@@ -131,6 +131,13 @@ def _check_inclusion(
             f"of registry entry {producer} {batch_id} ({entry_count}). The receipt does "
             "not describe that entry.",
         )
+    if leaf_index >= entry_count:
+        return Finding(
+            "TR-ANC-002",
+            Status.FAIL,
+            "TR-ANC-002: malformed anchor receipt: receipt "
+            f"leaf_index {leaf_index} must be less than entry leaf_count {entry_count}",
+        )
 
     try:
         proven = verify_inclusion(subject, leaf_index, audit_path, entry_count, entry_root)
