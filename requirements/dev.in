@@ -17,4 +17,4 @@ pytest-cov>=7.1.0
 ruff>=0.17.6
 mypy>=2.4.1
 types-jsonschema
-PyYAML>=6.0.3
+PyYAML>=6.0.4
