@@ -397,7 +397,7 @@ class TestAppraisalTimestamp:
 @pytest.mark.negative
 class TestAppraisalAffirmingFromLevelOne:
     """docs/levels.md requires an affirming appraisal at Level 1, and its own
-    minimum conformant Level 0 record carries "none". Both must hold."""
+    illustrative Level 0 field shape carries "none". Both must hold."""
 
     def test_non_affirming_status_passes_schema_but_fails_at_level_one(self, schema, valid_level0):
         bad = _mutate(valid_level0, "appraisal", "status", "none")
