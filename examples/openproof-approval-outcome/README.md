@@ -27,10 +27,13 @@ repository.
 [`tests/test_openproof_approval_outcome_fixtures.py`](../../tests/test_openproof_approval_outcome_fixtures.py)
 re-verifies all of it on every run without importing OpenProof: the TRACE signatures,
 each reference digest recomputed with `rfc8785`, the Ed25519 signatures OpenProof made
-over its OPEC-1 bytes, and the passkey assertions of cases `01` and `03`. It also rebuilds
-case `01` under keys it generates at run time and makes 39 single changes, each signed
-again, so that every check behind a signature is seen failing on its own. For each change
-it then turns off the one check named for it and expects the change to pass.
+over its OPEC-1 bytes, and the passkey assertions of cases `01` and `03`. A signature is
+not enough for OpenProof, which first reads each object through a typed parse and its
+`validate`; the test applies those rules too, so a correctly signed object that OpenProof
+refuses is refused. It also rebuilds case `01` under keys it generates at run time and
+makes 130 single changes, each signed again, so that every check behind a signature is
+seen failing on its own. For each change it then turns off the one check named for it and
+expects the change to pass.
 
 Those tests run the Python in that file. They do not run OpenProof's Rust or Go
 verifier. The separate opt-in comparison below runs the pinned Go verifier for
@@ -130,5 +133,5 @@ The Go verifier does not authenticate the supplied trust under the root, and the
 checkpoint supplied as its pin comes from the same fixture store. Therefore this
 run adds no independent root authentication, external checkpoint anchoring,
 current freshness, persistent rollback protection or physical-effects claim.
-It does not compare the 39 re-signed mutations, passkey enrollment boundaries,
+It does not compare the 130 single-defect mutations, passkey enrollment boundaries,
 non-ASCII canonicalization or multireceipt histories.
