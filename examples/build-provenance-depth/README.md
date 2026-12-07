@@ -1,8 +1,8 @@
 # build_provenance verification depth vectors
 
-Spec section 3.3 step 7 requires that "SLSA provenance resolves to a trusted builder".
-It does not say how far the verifier walks, and three stopping points satisfy that
-sentence today:
+[Spec section 3.3](../../spec/trace-v0.2.md#33-verification) step 7 calls for at least
+`surface` and any deeper minimum the relying-party policy requires. Section 3.3.1
+defines the three verification depths:
 
 1. **`surface`** — `build_provenance.digest` matches the artifact, `builder` is in a
    trusted set.
@@ -17,8 +17,8 @@ here carries an uppercase RFC 2119 keyword.
 names above are now the `build_provenance.provenance_depth` wire values rather than the
 descriptive ones this directory first used. That was a rename; the separations it
 encodes did not change. The normative rules are in
-[docs/verification.md](../../docs/verification.md), and this directory is what a
-conformance runner executes against them.
+[spec section 3.3.1](../../spec/trace-v0.2.md#331-build-provenance-verification-depth).
+These vectors illustrate the rules.
 
 **Two outcomes, kept apart.** A depth can be unreachable for two different reasons and
 they are the same event only to a verifier that never fetched the evidence:

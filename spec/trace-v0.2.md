@@ -605,7 +605,7 @@ independently authenticated anchoring required in step 6.
 4. For a hardware-backed claim, runtime measurements match published Reference Integrity Manifests (RIMs).
 5. Policy hash matches the policy bundle the verifier expects.
 6. For Level 2, or when the relying-party policy requires anchoring, the SCITT receipt resolves on the named transparency log and its inclusion proof is checked against independently authenticated log data. A URI or self-consistent receipt alone is insufficient. Below that requirement, an absent receipt is reported as unanchored, not as a successful anchoring check.
-7. SLSA provenance resolves to a trusted builder.
+7. Verify build provenance to at least `surface` under [section 3.3.1](#331-build-provenance-verification-depth), including matching `digest` against the independently held workload artifact and checking `builder` against the configured trusted-builder set. Verify to any deeper minimum required by the relying-party policy, and apply that section's appraisal rules when evidence is unavailable or contradictory. <!-- CHANGED: #593 - cross-reference the existing build provenance verification rules -->
 8. Revocation is checked under section 3.2.3: when the record has a usable SCITT inclusion entry, the record-signing key is not revoked as of that entry; without one, the no-receipt binary fallback applies. A verifier holding no revocation bundle, or only an expired one, reports that rather than treating it as a pass.
 
 <!-- CHANGED: #116 - verifier profile declarations and verifier-result fields -->
