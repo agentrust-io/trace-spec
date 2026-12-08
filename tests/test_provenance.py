@@ -1259,6 +1259,39 @@ def test_non_tee_records_do_not_invoke_the_tee_verifier(kind: str) -> None:
     verify_record(signed, key_to_jwk(key), tee_verifier=unexpected)
 
 
+def test_tee_verifier_gets_copies_of_its_arguments() -> None:
+    """A callback may consume its local inputs without altering the signed facts."""
+    key = generate_key()
+    trusted = key_to_jwk(key)
+    attestation = {"platform": "intel-tdx", "measurement": DIGEST}
+    signed = sign_record(_record(kind="tee-attested", attestation=attestation), key)
+    signed_attestation = signed["attestation"].copy()
+    signed_jwk = signed["cnf"]["jwk"].copy()
+    report = _tee_report(attestation, trusted)
+
+    def verifier(received_attestation, received_jwk):
+        received_attestation.clear()
+        received_jwk.clear()
+        return report
+
+    verify_record(signed, trusted, tee_verifier=verifier)
+    assert signed["attestation"] == signed_attestation
+    assert signed["cnf"]["jwk"] == signed_jwk
+
+
+def test_non_callable_tee_verifier_is_rejected_as_invalid_configuration() -> None:
+    key = generate_key()
+    signed = sign_record(
+        _record(
+            kind="tee-attested",
+            attestation={"platform": "intel-tdx", "measurement": DIGEST},
+        ),
+        key,
+    )
+    with pytest.raises(ProvenanceError, match="tee_verifier must be callable or None"):
+        verify_record(signed, key_to_jwk(key), tee_verifier=object())  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     ("member", "substitute", "message"),
     [

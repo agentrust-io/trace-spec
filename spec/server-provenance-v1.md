@@ -39,7 +39,7 @@ it. `kind` is a closed set, because the value of the field is that a verifier ca
 |---|---|---|
 | `publisher-asserted` | the server's own publisher | The publisher says this is their server and this is its catalog. Worth exactly what the publisher is worth, and no more. It is also the only kind that reaches an ecosystem whose operators will never adopt anything of ours. |
 | `observer-attested` | a third party that fetched and measured the server | Someone who is not the publisher looked. Catches a publisher who lies about their own artifact. Does not catch a server that behaves one way for the observer and another way for you. |
-| `tee-attested` | a provenance key independently bound to authenticated TEE evidence | A caller-selected platform verifier established the hardware measurement and its binding to the provenance signing key. Strongest, and unavailable from the publisher's statement alone. |
+| `tee-attested` | a provenance key independently bound to authenticated TEE evidence | A caller-selected platform verifier established the hardware measurement and its binding to the provenance signing key. Strongest, and unavailable from the publisher's statement alone. <!-- CHANGED: GHSA-9g4j-f64j-9jmw - define independently verified TEE assurance --> |
 
 **A verifier MUST NOT treat an absent record as any of these.** Absence is absence. A
 consumer that cannot distinguish "nobody asserted anything" from `publisher-asserted` has
@@ -48,6 +48,7 @@ gained nothing from the format.
 The `attestation` object is signed runtime metadata, not by itself hardware evidence. Its
 shape, platform name and measurement are all values the publisher can write. A verifier
 MUST NOT report `tee-attested` from those values or the publisher signature alone.
+<!-- CHANGED: GHSA-9g4j-f64j-9jmw - do not grant hardware assurance from signed metadata alone -->
 
 ## 2. Identity: what the record is about
 
@@ -108,7 +109,7 @@ claim about the deployment rather than about the code, and is only as good as th
 | `publisher` | yes | DID or SPIFFE URI of the signer. Not a display name: a name is not resolvable and a verifier cannot check one |
 | `tool_catalog.hash` | yes | Digest over the canonical tool list (§4) |
 | `tool_catalog.tool_count` | yes | Non-negative integer: number of tools. Redundant with the hash by design: a consumer that sees a plausible count and an unexpected hash learns more than one that sees only a mismatch <!-- CHANGED: #485 - type tool_catalog.tool_count as integer --> |
-| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses, to be matched against independently authenticated platform evidence. `null` otherwise |
+| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses, to be matched against independently authenticated platform evidence. `null` otherwise <!-- CHANGED: GHSA-9g4j-f64j-9jmw - identify the signed runtime claim as metadata --> |
 | `cnf.jwk` | yes | Public key the signature verifies under |
 | `signature` | yes | Over the RFC 8785 (JCS) canonical form with `signature` absent |
 

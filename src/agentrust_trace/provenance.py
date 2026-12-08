@@ -538,6 +538,11 @@ def verify_record(
     that evidence; the thumbprint names the provenance key the evidence binds. Every
     value must match the signed record and caller-trusted key or verification fails.
 
+    The caller must choose the evidence source and supply the expected fresh
+    challenge nonce independently of the record. The verifier must check freshness
+    against that caller-controlled context. Taking the evidence location or the
+    expected nonce from the signed record can allow replay of prior evidence.
+
     ``revocation`` is consulted before the signature is checked, with exactly the
     semantics :func:`sign.verify_record` documents: a container of revoked
     identifiers or a callable, matched against the trusted key's RFC 7638
