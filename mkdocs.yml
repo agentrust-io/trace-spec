@@ -23,6 +23,7 @@ exclude_docs: |
   LICENSE
   NOTICE
   README.md
+  !/examples/wcm-renewal-decision/README.md
   ANTITRUST.md
   ADOPTERS.md
   SECURITY.md

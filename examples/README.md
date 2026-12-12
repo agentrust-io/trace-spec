@@ -56,6 +56,10 @@ checking any archived record, including these.
   verifies; a fractional value and a value past the safe-integer range are each rejected
   in two spellings. Each file is a test-vector envelope with the record under `record`.
   See that directory's README, which also counts the published records the rule changes.
+- [`wcm-renewal-decision/`](wcm-renewal-decision/README.md) shows how an
+  `authorized-intent` reference points to a historical WCM renewal decision.
+  The example includes a `references` fragment and an offline check of the
+  decision's digests and signature.
 - `condition-appraisal/`: five signed Trust Records, each citing an independent check's
   finding through a `references` entry with `rel: "condition-appraisal"`, against an
   appraisal store committed beside them: verified, altered after issue, a fail that
