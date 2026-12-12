@@ -1,0 +1,11 @@
+{
+  "rel": "authorized-intent",
+  "kind": "proposed reference inputs; not a TRACE record",
+  "id": "sha256:c580c87de0903b46a986a48eb0e873d5437612ce6cdb04d763f489fc608400a0",
+  "id_encoding": "WCM canonical signing payload, excluding signature_b64url",
+  "digest": "sha256:586fcdb093c9a10784edc9bd2bdf8caf76b41bdcab64cd8d242bbaeee009200e",
+  "digest_encoding": "WCM canonical JSON including signature, recursively omitting nulls",
+  "exact_file_sha256": "sha256:80f42ae6608926265846efbb70196228a63a42f0ca56bb02321db504c512a173",
+  "offline_target": "renewal-decision.json",
+  "execution_time": "unestablished; host timestamps and TRACE iat are not execution proof"
+}
