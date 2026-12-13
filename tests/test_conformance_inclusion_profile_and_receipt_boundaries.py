@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from pathlib import Path
 from typing import Any
@@ -125,7 +126,12 @@ def test_parse_proof_without_leaf_count_rejects_leaf_index_above_safe_int() -> N
 
 
 def test_verify_inclusion_refuses_out_of_range_indices_even_if_called_directly() -> None:
-    assert verify_inclusion({}, 2**53, [bytes(32)], 2**53 + 1, bytes(32)) is False
+    sibling = bytes(32)
+    leaf = hashlib.sha256(b"\x00" + b"{}").digest()
+    root = hashlib.sha256(b"\x01" + sibling + leaf).digest()
+    # A valid root isolates the integer guard from ordinary proof rejection.
+    assert verify_inclusion({}, 1, [sibling], 2, root) is True
+    assert verify_inclusion({}, 2**53, [sibling], 2**53 + 1, root) is False
 
 
 # Past sys.get_int_max_str_digits() (4300 by default), so repr() or str() of it
