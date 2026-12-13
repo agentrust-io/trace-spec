@@ -1,5 +1,6 @@
 """Unit tests for TR-ANC module."""
 
+import hashlib
 from typing import Any
 
 import pytest
@@ -234,7 +235,12 @@ def test_parse_proof_and_receipt_reject_invalid_leaf_index_or_count(
 
 
 def test_verify_inclusion_refuses_safe_integer_upper_bound_violation() -> None:
-    assert verify_inclusion({}, 2**53, [bytes(32)], 2**53 + 1, bytes(32)) is False
+    sibling = bytes(32)
+    leaf = hashlib.sha256(b"\x00" + b"{}").digest()
+    root = hashlib.sha256(b"\x01" + sibling + leaf).digest()
+    # A valid root isolates the integer guard from ordinary proof rejection.
+    assert verify_inclusion({}, 1, [sibling], 2, root) is True
+    assert verify_inclusion({}, 2**53, [sibling], 2**53 + 1, root) is False
 
 
 def test_proof_only_receipt_with_index_outside_entry_is_malformed() -> None:
