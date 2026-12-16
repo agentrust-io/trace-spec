@@ -120,8 +120,8 @@ def _approval_digest(request: dict) -> str:
 
 # Every comparison `_assess` makes, by name. A test below turns each one off in turn
 # and shows that a defect then passes, so the list cannot hold a check that nothing
-# exercises, and `_assess` refuses a name that is not in it. One size limit has no
-# such defect; the tests say why and show it another way.
+# exercises, and `_assess` refuses a name that is not in it. Six of them are not shown
+# that way; the tests say why and show each another way.
 CHECKS = (
     "reference-digest",
     # The typed parse of an OpenProof object, and the rules every signature follows.
@@ -186,10 +186,15 @@ CHECKS = (
     "receipt-fields",
     "receipt-protocol-version",
     "receipt-kind",
+    "receipt-document-name",
+    "receipt-version-not-zero",
     "receipt-reason",
     "receipt-sequence",
     "receipt-previous",
+    "receipt-approval-hash",
+    "receipt-content-hash",
     "receipt-signature",
+    "receipt-names-approval",
     "receipt-approval",
     "receipt-content",
     "receipt-document",
@@ -212,6 +217,12 @@ MAX_ASSERTION_SIGNATURE = 80
 # OpenProof's, so that depth never lets through what OpenProof refuses. It is stricter
 # than OpenProof from 9 levels up to that limit.
 MAX_CLIENT_DATA_DEPTH = 8
+# OpenProof's JSON parser refuses a number that is infinite as a 64-bit float ("number
+# out of range"), whole or not. Python's reads `1e400` as infinity and a whole number
+# of any length exactly. The largest finite 64-bit float is just below 1.8e308. This
+# limit is a little below that, so that rounding at the edge never lets through what
+# OpenProof refuses. It is stricter than OpenProof from 1e308 up to that edge.
+MAX_CLIENT_DATA_NUMBER = 1e308
 ASSERTION_FIELDS = ("authenticator_data", "client_data_json", "signature")
 
 
@@ -500,15 +511,21 @@ def _receipt_valid(receipt: dict, ok) -> bool:
     kind, `gap`, which records a break in the history and names no approval, so it is
     never the receipt of a request, and any kind but `update` is refused here.
 
-    For an `update`, the rules that the document is a name, that the version is above
-    zero and that the two digests are hashes have no comparison of their own: step 5
-    requires each of those values to equal one that is already known to be good."""
+    Every rule of an `update` has a comparison here. Step 5 later requires the document,
+    the version and the two digests to equal the approval's, and so refuses the same
+    receipts. That does not stand in for these rules: step 4 reads the receipt's
+    sequence number before step 5 runs, and must not read it from a receipt that
+    OpenProof refuses."""
     return (
         ok("receipt-protocol-version", receipt["version"] == OPENPROOF_VERSION)
         and ok("receipt-kind", receipt["kind"] == "update")
+        and ok("receipt-document-name", _name(receipt["document"]))
+        and ok("receipt-version-not-zero", receipt["document_version"] != 0)
         and ok("receipt-reason", receipt["reason"] == "")
         and ok("receipt-sequence", receipt["sequence"] != 0)
         and ok("receipt-previous", _lower_hex(receipt["previous"], 32))
+        and ok("receipt-approval-hash", _lower_hex(receipt["approval_sha256"], 32))
+        and ok("receipt-content-hash", _lower_hex(receipt["content_sha256"], 32))
     )
 
 
@@ -613,7 +630,8 @@ def _client_data(raw: bytes) -> tuple[dict, bool] | None:
     """The client data as one JSON object, and whether a top-level key repeats.
 
     None when it is not UTF-8 JSON holding one object, or when a string holds half of a
-    surrogate pair, which Python's parser accepts and OpenProof's does not. A nesting
+    surrogate pair, which Python's parser accepts and OpenProof's does not. A number at
+    or above `MAX_CLIENT_DATA_NUMBER` in size is refused for the same reason. A nesting
     so deep that Python's parser gives up is refused too. `json.loads` keeps the last of
     two equal keys, so the repeat is recorded during the parse: the hook runs for an
     inner object before the one that holds it, and the top-level object last.
@@ -628,8 +646,26 @@ def _client_data(raw: bytes) -> tuple[dict, bool] | None:
     def constant(name: str) -> None:
         raise ValueError(f"{name} is not JSON")
 
+    def in_range(text: str) -> float:
+        # `float` gives infinity for a text that is too large, and never raises for
+        # the text of a JSON number.
+        value = float(text)
+        if not abs(value) < MAX_CLIENT_DATA_NUMBER:
+            raise ValueError("number out of range")
+        return value
+
+    def whole(text: str) -> int:
+        in_range(text)
+        return int(text)
+
     try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=pairs,
+            parse_constant=constant,
+            parse_float=in_range,
+            parse_int=whole,
+        )
         if type(data) is not dict:
             return None
         # A lone surrogate cannot be written as UTF-8.
@@ -697,7 +733,7 @@ def _passkey_signed(request: dict, passkey: dict, digest_hex: str, ok) -> bool:
 
 
 def _owner_passkey_rule(
-    request: dict, trust: dict, digest_hex: str, sequence: int | None, ok
+    request: dict, trust: dict, digest_hex: str, receipt: dict | None, ok
 ) -> bool:
     """OpenProof's history rule, `check_owner_assertion` in passkey.rs.
 
@@ -705,16 +741,24 @@ def _owner_passkey_rule(
     `from_sequence`, the request must carry a valid assertion. Before `from_sequence`,
     or when the trust names no passkey, the request must carry none.
 
-    `sequence` is None when the entry has no receipt, or has one that OpenProof would
-    not accept from the trust's receiver. Nothing then says where the request sits in
-    the history. The receiver admits a new request under a passkey only with an
-    assertion, so one is required.
+    `receipt` is the entry's receipt when OpenProof would accept it from the trust's
+    receiver, and None when the entry has none or has one that OpenProof refuses.
+    OpenProof calls the rule with the sequence number of the receipt that names this
+    approval: `assess` in lib.rs finds the request by the receipt's `approval_sha256`.
+    So a receipt places the request in the history only when it names this approval.
+    When nothing places the request, the receiver's rule decides: it admits a new
+    request under a passkey only with an assertion, so one is required.
+
+    A receipt can only lift the requirement, by a sequence number before
+    `from_sequence`. That is the one case in which the last line of `required` runs.
     """
     passkey = trust.get("owner_passkey")
     present = request.get("owner_assertion") is not None
+    sequence = receipt["sequence"] if receipt is not None else None
     required = passkey is not None and (
         sequence is None
         or (_is_int(passkey.get("from_sequence")) and sequence >= passkey["from_sequence"])
+        or not ok("receipt-names-approval", receipt["approval_sha256"] == digest_hex)
     )
     if not required:
         return ok("assertion-unexpected", not present)
@@ -724,7 +768,7 @@ def _owner_passkey_rule(
 
 
 def _attributable(
-    reference: dict, request: dict, trust: dict, sequence: int | None, ok
+    reference: dict, request: dict, trust: dict, receipt: dict | None, ok
 ) -> str | None:
     """Step 4 after the trust. The approval digest when the approval is attributable,
     and None when it is not. The order is that of `validate_request` in lib.rs."""
@@ -755,7 +799,7 @@ def _attributable(
                 approval["content_sha256"] == hashlib.sha256(content).hexdigest(),
             )
             and ok("approval-receiver", approval["receiver"] == trust["receiver"])
-            and _owner_passkey_rule(request, trust, digest_hex, sequence, ok)
+            and _owner_passkey_rule(request, trust, digest_hex, receipt, ok)
         )
     except MALFORMED:
         return None
@@ -817,11 +861,12 @@ def _assess(
         return done("trust-unverified")
     trust = signed_trust["payload"]
     # The passkey rule needs the receipt's sequence number, and takes it only from a
-    # receipt that OpenProof would accept from the trust's receiver.
+    # receipt that OpenProof would accept from the trust's receiver: every rule of
+    # `Receipt::validate` is applied here, before step 5.
     receipt = entry.get("receipt")
     receipt_accepted = receipt is not None and _accepted(receipt, "receipt", trust["receiver"], ok)
-    sequence = receipt["payload"]["sequence"] if receipt_accepted else None
-    digest_hex = _attributable(reference, request, trust, sequence, ok)
+    r = receipt["payload"] if receipt_accepted else None
+    digest_hex = _attributable(reference, request, trust, r, ok)
     out["approval_attributable"] = digest_hex is not None
     if digest_hex is None:
         return done("approval-not-attributable")
@@ -830,7 +875,6 @@ def _assess(
     if receipt is None:
         out["executed_as_approved"] = False
         return done("approved-not-executed")
-    r = receipt["payload"] if receipt_accepted else {}
     out["executed_as_approved"] = (
         receipt_accepted
         and ok("receipt-approval", r["approval_sha256"] == digest_hex)
@@ -854,8 +898,8 @@ def _assess(
         and ok(
             "checkpoint-count",
             _is_int(checkpoint["payload"]["count"])
-            and _is_int(sequence)
-            and checkpoint["payload"]["count"] == sequence,
+            and _is_int(r["sequence"])
+            and checkpoint["payload"]["count"] == r["sequence"],
         )
         and ok("checkpoint-head", checkpoint["payload"]["head"] == receipt_digest)
     )
@@ -2017,12 +2061,15 @@ SINGLE_DEFECTS += [
         NOT_ATTRIBUTABLE,
         _at("approval", _set(version="openproof-witness/2")),
     ),
+    # The receipt has the same rule for its document, so these entries have no receipt:
+    # with the comparison off, the approval is taken as it is.
     *(
         _defect(
             f"approval for {label}",
             "approval-document-name",
             NOT_ATTRIBUTABLE,
-            _document(name),
+            _all(_at("approval", _set(document=name)), _at("entry", _not_executed)),
+            check_off="approved-not-executed",
         )
         for label, name in (
             ("a document with no name", ""),
@@ -2149,15 +2196,144 @@ def test_each_defect_passes_once_its_check_is_off(
     )
 
 
-# The one comparison with no defect that only it catches. A DER signature for P-256 is
-# at most 72 bytes, and both OpenProof and this file refuse any other encoding, so
-# nothing longer than 80 bytes can pass with the limit off. The test after this one
-# shows the limit on its own, by the name of the comparison that refuses.
-NO_DEFECT_OF_ITS_OWN = {"assertion-signature-size"}
+# A request from before the passkey: the trust's passkey starts at sequence 5, the
+# receipt is at sequence 4 and the request carries no assertion. OpenProof accepts this
+# history (it is one of ACCEPTED_HISTORIES below). The receipt is what lifts the need
+# for an assertion, so a receipt that OpenProof refuses, or one for another approval,
+# must not lift it.
+BEFORE_THE_PASSKEY = _all(_from_sequence(5), _receipt_sequence(4), NO_ASSERTION)
+
+# The cases from review. Each is a receipt that the receiver signed and that does not
+# place this request in the history: (the change to the receipt, the comparison that
+# refuses it, and what is reported once that comparison is off: the verdict and the
+# comparisons that fail then). The first five rows are rules of `Receipt::validate`.
+# The last row is a receipt OpenProof accepts, for another approval.
+RECEIPTS_THAT_PLACE_NO_REQUEST = [
+    (
+        "receipt at document version 0",
+        _set(document_version=0),
+        "receipt-version-not-zero",
+        (CONTRADICTED, ["receipt-version"]),
+    ),
+    (
+        "receipt for a document with no name",
+        _set(document=""),
+        "receipt-document-name",
+        (CONTRADICTED, ["receipt-document"]),
+    ),
+    (
+        "receipt for a document name with a space",
+        _set(document="release notes"),
+        "receipt-document-name",
+        (CONTRADICTED, ["receipt-document"]),
+    ),
+    (
+        "receipt content hash in upper-case hex",
+        lambda receipt: _upper(receipt, "content_sha256"),
+        "receipt-content-hash",
+        (CONTRADICTED, ["receipt-content"]),
+    ),
+    (
+        "receipt approval digest in upper-case hex",
+        lambda receipt: _upper(receipt, "approval_sha256"),
+        "receipt-approval-hash",
+        (NOT_ATTRIBUTABLE, ["receipt-names-approval", "assertion-required"]),
+    ),
+    (
+        "receipt approval digest that is not hex",
+        _set(approval_sha256="zz" * 32),
+        "receipt-approval-hash",
+        (NOT_ATTRIBUTABLE, ["receipt-names-approval", "assertion-required"]),
+    ),
+    (
+        "receipt for another approval",
+        _set(approval_sha256="11" * 32),
+        "receipt-names-approval",
+        (CONTRADICTED, ["receipt-approval"]),
+    ),
+]
+NO_REQUEST_IDS = [case[0] for case in RECEIPTS_THAT_PLACE_NO_REQUEST]
+
+
+@pytest.mark.parametrize(
+    ("change", "check", "with_check_off"),
+    [case[1:] for case in RECEIPTS_THAT_PLACE_NO_REQUEST],
+    ids=NO_REQUEST_IDS,
+)
+def test_a_receipt_that_places_no_request_does_not_lift_the_assertion(
+    change, check, with_check_off
+) -> None:
+    """Every signature is correct. The named comparison refuses the receipt, or refuses
+    to read its sequence number, so nothing says the request is from before the
+    passkey: an assertion is required and there is none. With that one comparison off,
+    the receipt's sequence number is read and the approval is reported as attributable,
+    which is what this file reported before the review; step 5 then refuses the receipt.
+    One rule is different: with the hash rule for `approval_sha256` off, the comparison
+    with this approval's digest refuses the same receipts."""
+    record, store, root = _test_store(_all(BEFORE_THE_PASSKEY, _at("receipt", change)))
+    failed: list[str] = []
+    result = _assess(record, store, root, failed=failed)
+    assert (result["verdict"], result["approval_attributable"]) == (NOT_ATTRIBUTABLE, False)
+    assert failed == [check, "assertion-required"]
+    verdict_with_check_off, failed_with_check_off = with_check_off
+    failed = []
+    result = _assess(record, store, root, skip=frozenset({check}), failed=failed)
+    assert result["verdict"] == verdict_with_check_off
+    assert result["approval_attributable"] is (verdict_with_check_off == CONTRADICTED)
+    assert failed == failed_with_check_off
+
+
+@pytest.mark.parametrize(
+    ("change", "check"),
+    [case[1:3] for case in RECEIPTS_THAT_PLACE_NO_REQUEST[:-1]],
+    ids=NO_REQUEST_IDS[:-1],
+)
+def test_a_receipt_openproof_refuses_is_refused_before_step_5(change, check) -> None:
+    """The same receipts in the store where the request carries its assertion. The
+    approval is attributable without the receipt. The receipt is refused by its own
+    rule, and step 5 does not read it."""
+    record, store, root = _test_store(_at("receipt", change))
+    failed: list[str] = []
+    result = _assess(record, store, root, failed=failed)
+    assert (result["verdict"], result["approval_attributable"]) == (CONTRADICTED, True)
+    assert failed == [check]
+
+
+def test_a_receipt_for_another_approval_is_read_only_where_it_would_lift_the_assertion() -> None:
+    """With the assertion required in any case, the comparison with this approval's
+    digest is not made in step 4, and step 5 is the one that refuses the receipt. That
+    is the single defect "receipt names another approval" above."""
+    record, store, root = _test_store(_at("receipt", _set(approval_sha256="11" * 32)))
+    failed: list[str] = []
+    assert _assess(record, store, root, failed=failed)["verdict"] == CONTRADICTED
+    assert failed == ["receipt-approval"]
+
+
+# Comparisons that are not in SINGLE_DEFECTS. The cases above show each of them: the
+# comparison refuses, and with it off the verdict is another one. They are not single
+# defects, because two comparisons fail: this one, and then the need for an assertion.
+SHOWN_BY_A_RECEIPT_THAT_PLACES_NO_REQUEST = {
+    case[2] for case in RECEIPTS_THAT_PLACE_NO_REQUEST if case[3][0] == CONTRADICTED
+}
+
+# The two comparisons with no defect that only they catch.
+#
+# A DER signature for P-256 is at most 72 bytes, and both OpenProof and this file
+# refuse any other encoding, so nothing longer than 80 bytes can pass with the limit
+# off. The test after this one shows the limit on its own, by the name of the
+# comparison that refuses.
+#
+# A receipt's `approval_sha256` that is not a hash cannot equal this approval's digest,
+# so with the hash rule off the next comparison refuses the same receipts. The cases
+# above show the rule by the name of the comparison that refuses.
+NO_DEFECT_OF_ITS_OWN = {"assertion-signature-size", "receipt-approval-hash"}
 
 
 def test_every_check_has_a_defect_that_only_it_catches() -> None:
-    assert {case[1] for case in SINGLE_DEFECTS} == set(CHECKS) - NO_DEFECT_OF_ITS_OWN
+    single = {case[1] for case in SINGLE_DEFECTS}
+    assert not single & SHOWN_BY_A_RECEIPT_THAT_PLACES_NO_REQUEST
+    assert single | SHOWN_BY_A_RECEIPT_THAT_PLACES_NO_REQUEST == set(CHECKS) - NO_DEFECT_OF_ITS_OWN
+    assert NO_DEFECT_OF_ITS_OWN <= set(CHECKS)
     assert len(set(CHECKS)) == len(CHECKS)
 
 
@@ -2278,26 +2454,6 @@ RULES_HELD_BY_ANOTHER_COMPARISON = [
         "approval authority in upper-case hex",
         _at("approval", lambda approval: _upper(approval, "authority")),
         "authority-named",
-    ),
-    (
-        "receipt approval digest in upper-case hex",
-        _at("receipt", lambda receipt: _upper(receipt, "approval_sha256")),
-        "receipt-approval",
-    ),
-    (
-        "receipt content hash in upper-case hex",
-        _at("receipt", lambda receipt: _upper(receipt, "content_sha256")),
-        "receipt-content",
-    ),
-    (
-        "receipt for a document with no name",
-        _at("receipt", _set(document="")),
-        "receipt-document",
-    ),
-    (
-        "receipt at document version 0",
-        _at("receipt", _set(document_version=0)),
-        "receipt-version",
     ),
     (
         "checkpoint head in upper-case hex",
@@ -2476,6 +2632,7 @@ MALFORMED_CLIENT_DATA = [
     ("not UTF-8", b'{"type":"webauthn.get","origin":"\xff"}'),
     ("a number that is not JSON", b'{"type":"webauthn.get","other":NaN}'),
     ("half of a surrogate pair", b'{"type":"webauthn.get","other":"\\ud800"}'),
+    ("a number too large for a 64-bit float", b'{"type":"webauthn.get","other":1e400}'),
 ]
 
 
@@ -2492,3 +2649,60 @@ def test_client_data_that_is_not_one_json_object_is_not_attributable(client_data
     )
     assert _assess(record, store, root)["verdict"] == NOT_ATTRIBUTABLE
     assert _assess(record, store, root, skip=frozenset(CHECKS))["verdict"] == NOT_ATTRIBUTABLE
+
+
+def _with_member(text: bytes):
+    """The owner's client data with one more member, `other`, written as given. The
+    type, the challenge and the origin stay, and the assertion is signed over the new
+    bytes, so the member is the only thing that can decide."""
+
+    def change(holder: list) -> None:
+        assert holder[0].endswith(b"}")
+        holder[0] = holder[0][:-1] + b',"other":' + text + b"}"
+
+    return _at("client_bytes", change)
+
+
+# A number in the client data that OpenProof's parser refuses as out of range, and the
+# band below it that this file refuses too (MAX_CLIENT_DATA_NUMBER).
+NUMBERS_OUT_OF_RANGE = [
+    ("1e400", b"1e400"),
+    ("minus 1e400", b"-1e400"),
+    ("a whole number of 400 digits", b"9" * 400),
+    ("minus a whole number of 400 digits", b"-" + b"9" * 400),
+    ("an exponent of 20 digits", b"1e99999999999999999999"),
+    ("1e308, which OpenProof accepts", b"1e308"),
+    ("a whole number of 309 digits, which OpenProof accepts", b"1" + b"0" * 308),
+]
+# Numbers OpenProof's parser accepts. A whole number above 64 bits is read as a float
+# there and exactly here; neither rule reads the value.
+NUMBERS_IN_RANGE = [
+    ("9.99e307", b"9.99e307"),
+    ("minus 9.99e307", b"-9.99e307"),
+    ("a whole number of 308 digits", b"1" + b"0" * 307),
+    ("2 to the power 64", b"18446744073709551616"),
+    ("a number too small for a 64-bit float", b"1e-400"),
+    ("zero with an exponent of 20 digits", b"0e99999999999999999999"),
+]
+
+
+@pytest.mark.parametrize(
+    "text", [case[1] for case in NUMBERS_OUT_OF_RANGE], ids=[c[0] for c in NUMBERS_OUT_OF_RANGE]
+)
+def test_client_data_with_a_number_out_of_range_is_not_attributable(text) -> None:
+    """The case from review: client data that is right in every member a rule reads,
+    with one more member that holds such a number. It fails closed in the parse, so no
+    comparison can be turned off to let it pass."""
+    record, store, root = _test_store(_with_member(text))
+    assert _assess(record, store, root)["verdict"] == NOT_ATTRIBUTABLE
+    assert _assess(record, store, root, skip=frozenset(CHECKS))["verdict"] == NOT_ATTRIBUTABLE
+
+
+@pytest.mark.parametrize(
+    "text", [case[1] for case in NUMBERS_IN_RANGE], ids=[c[0] for c in NUMBERS_IN_RANGE]
+)
+def test_client_data_with_a_number_in_range_is_confirmed(text) -> None:
+    record, store, root = _test_store(_with_member(text))
+    failed: list[str] = []
+    assert _assess(record, store, root, failed=failed)["verdict"] == CONFIRMED
+    assert failed == []
