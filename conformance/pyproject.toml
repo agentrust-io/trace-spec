@@ -28,6 +28,7 @@ dependencies = [
     "click>=8.1",
     "cryptography>=42",
     "jsonschema>=4.23",
+    "referencing>=0.28.4",
     # Signature verification canonicalizes with RFC 8785, which specification
     # §3.2.2 requires by name and rules out doing by hand.
     "rfc8785>=0.1.2",
@@ -48,6 +49,9 @@ test = ["pytest>=8.0", "pytest-cov"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/trace_tests"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schemas/trace-claim.json" = "trace_tests/schemas/trace-claim.json"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
