@@ -29,11 +29,19 @@ re-verifies all of it on every run without importing OpenProof: the TRACE signat
 each reference digest recomputed with `rfc8785`, the Ed25519 signatures OpenProof made
 over its OPEC-1 bytes, and the passkey assertions of cases `01` and `03`. A signature is
 not enough for OpenProof, which first reads each object through a typed parse and its
-`validate`; the test applies those rules too, so a correctly signed object that OpenProof
-refuses is refused. It also rebuilds case `01` under keys it generates at run time and
-makes 130 single changes, each signed again, so that every check behind a signature is
-seen failing on its own. For each change it then turns off the one check named for it and
-expects the change to pass.
+`validate`; the test applies typed parsing and validation checks as described in the
+crosswalk. It also rebuilds case `01` under keys it generates at run time and makes
+130 single changes, each signed again. For each change it turns off the named
+comparison and expects the change to pass. Six of the 78 named comparisons are not
+covered by these single-defect cases: four are exercised through receipts that do
+not place a request in history, and two have no defect that only they catch. The
+crosswalk explains those controls and their limits.
+
+This does not establish agreement with OpenProof for every signed input. The
+Python client-data parser currently collapses nested duplicate members before
+checking their values for lone surrogates and excessive depth. An earlier value
+hidden by a later duplicate can therefore escape those checks. That parser gap
+remains a follow-up in [PR #660](https://github.com/agentrust-io/trace-spec/pull/660#pullrequestreview-6376512712).
 
 Those tests run the Python in that file. They do not run OpenProof's Rust or Go
 verifier. The separate opt-in comparison below runs the pinned Go verifier for
