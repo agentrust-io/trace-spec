@@ -225,9 +225,9 @@ Each finding prints its **module**, its status, and its message:
 
 ```
   TR-ENV  PASS        eat_profile sentinel matches
-  TR-ENV  PASS        cnf.jwk.kty present ('EC')
-  TR-SIG  PASS        cnf.jwk key type is supported (kty='EC', crv='P-256')
-  TR-SIG  UNVERIFIED  TR-SIG-005: no signature present; this record is NOT cryptographically verified
+  TR-ENV  PASS        cnf.jwk.kty present ('OKP')
+  TR-SIG  PASS        cnf.jwk key type is supported (kty='OKP', crv='Ed25519')
+  TR-SIG  PASS        Ed25519 signature verified
   TR-POL  PASS        policy.bundle_hash has valid digest format
 ```
 
@@ -308,7 +308,7 @@ Level 0 records are signed with a key kept in ordinary software rather than in s
 - `runtime.platform` is a TEE value (e.g. `amd-sev-snp`) but Level 0 is requested: TR-RTE-001 does not apply, but TR-ENV still checks the envelope
 - `policy.enforcement_mode` is `"strict"` or `"monitor"`: TR-POL-002
 - `cnf.jwk` missing, of an unsupported key type, or carrying private key material (`d`): TR-SIG-004
-- Signature does not verify against `cnf.jwk`: TR-SIG-005
+- Signature is absent or does not verify against `cnf.jwk`: TR-SIG-005
 - `policy.policy_uri` is not an absolute URI, or the bundle it resolves to does not have the digest `policy.bundle_hash` declares: TR-POL-003. The malformed case is reported with or without a resolver: a reference the record got wrong needs no network to detect
 - `--expected-policy-hash` was supplied and names another policy, or it uses a different algorithm from `policy.bundle_hash` and the bundle needed to compare it could not be resolved: TR-POL-003. The second case is unverified rather than failed, and it fails the run from Level 0
 - `appraisal` is absent or not an object, or `appraisal.status` is not one of the four values the schema enumerates: TR-APR-001
@@ -415,7 +415,7 @@ Whether it fails the run is per code rather than one rule over all of them. Diff
 
 | Code       | UNVERIFIED fails the run from level |
 | ---------- | ----------------------------------- |
-| TR-SIG-005 | 1                                   |
+| TR-SIG-005 | 0                                   |
 | TR-POL-003 | 2                                   |
 
 A code absent from this table fails from Level 1.
@@ -634,12 +634,12 @@ Look up a code from a failed or unverified check here: what it means and how to 
 
 ## TR-SIG: Signature
 
-| Code       | Description                                                                                                                                                                                                                                                                                              | How to fix                                                                                                                                                                                                                                                                                  |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TR-SIG-001 | In a `cmcp-runtime` envelope: `signature` is missing or empty, or the Ed25519 verification outcome for the claim                                                                                                                                                                                         | Sign the claim with an Ed25519 key and leave the signed fields unchanged. A plain TRACE record reports its signature outcome under TR-SIG-005, not here                                                                                                                                     |
-| TR-SIG-002 | In a `cmcp-runtime` envelope: `cnf.jwk` is not an OKP/Ed25519 key, or `cnf.jwk.x` is missing                                                                                                                                                                                                             | Populate `cnf.jwk` with the OKP public key `{"kty":"OKP","crv":"Ed25519","x":"..."}`; `sign_record()` does this automatically. A plain TRACE record reports key type under TR-SIG-004                                                                                                       |
-| TR-SIG-004 | `cnf.jwk` carries private key material (a `d` member), or `cnf.jwk.kty` is missing or names an unsupported key type (`OKP` and `EC` are accepted)                                                                                                                                                        | Remove `d` and embed only the public form of the JWK; `key_to_jwk()` returns it. For key type, use `OKP` or `EC`; Ed25519 signature verification additionally requires `kty: "OKP"` with `crv: "Ed25519"`, and a supported key that is not that pair passes this check and fails TR-SIG-005 |
-| TR-SIG-005 | The signature check outcome: the Ed25519 verification result, a signature that cannot be verified, a signature left unchecked because `cnf.jwk` carried private key material, or no signature at all. With no signature it is FAIL at Level 1 and above and `UNVERIFIED` at Level 0, which is not a pass | Sign the record with `sign_record(record, key)` and do not change the signed fields afterwards. An unsigned record is reported as unverified rather than skipped, so it cannot be read as a benign omission                                                                                 |
+| Code       | Description                                                                                                                                                                                                                                                                                                                             | How to fix                                                                                                                                                                                                                                                                                  |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TR-SIG-001 | In a `cmcp-runtime` envelope: `signature` is missing or empty, or the Ed25519 verification outcome for the claim                                                                                                                                                                                                                        | Sign the claim with an Ed25519 key and leave the signed fields unchanged. A plain TRACE record reports its signature outcome under TR-SIG-005, not here                                                                                                                                     |
+| TR-SIG-002 | In a `cmcp-runtime` envelope: `cnf.jwk` is not an OKP/Ed25519 key, or `cnf.jwk.x` is missing                                                                                                                                                                                                                                            | Populate `cnf.jwk` with the OKP public key `{"kty":"OKP","crv":"Ed25519","x":"..."}`; `sign_record()` does this automatically. A plain TRACE record reports key type under TR-SIG-004                                                                                                       |
+| TR-SIG-004 | `cnf.jwk` carries private key material (a `d` member), or `cnf.jwk.kty` is missing or names an unsupported key type (`OKP` and `EC` are accepted)                                                                                                                                                                                       | Remove `d` and embed only the public form of the JWK; `key_to_jwk()` returns it. For key type, use `OKP` or `EC`; Ed25519 signature verification additionally requires `kty: "OKP"` with `crv: "Ed25519"`, and a supported key that is not that pair passes this check and fails TR-SIG-005 |
+| TR-SIG-005 | The signature check outcome: the Ed25519 verification result, a signature that cannot be verified, a signature left unchecked because `cnf.jwk` carried private key material, or no signature at all. With no signature it is FAIL at Level 1 and above and `UNVERIFIED` at Level 0; that unverified finding also fails the Level 0 run | Sign the record with `sign_record(record, key)` and do not change the signed fields afterwards. An unsigned record is reported as unverified rather than skipped and cannot receive a conformance PASS at any level                                                                         |
 
 ## TR-RTE: Runtime
 
@@ -739,7 +739,7 @@ pytest -m level0
 pytest --tb=short -x
 ```
 
-Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads a JSON vector or builds a signed record in memory. The fixture names match the level they cover: `valid_level0`, `signed_eat_fixture`, `trust_record`.
+Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads a JSON vector or builds a signed record in memory. Imported names such as `valid_level0` describe schema-valid claim fields, not a passing conformance verdict: that fixture is unsigned and fails Level 0. Use a signed fixture such as `signed_eat_fixture` or `trust_record` when the test needs a passing signature check.
 
 A passing run looks like:
 
@@ -789,7 +789,7 @@ finding.skipped()     # True when status == SKIP
 finding.unverified()  # True when status == UNVERIFIED
 ```
 
-`UNVERIFIED` is distinct from `SKIP`. It means the check could not reach the evidence it needed: for TR-SIG-005, a signature that can be verified; for TR-POL-003, a policy bundle that could be read. Each code has a level from which it counts as a failure (TR-SIG-005 from Level 1, TR-POL-003 from Level 2; see [Unverified findings](https://trace.agentrust-io.com/conformance/docs/levels/#unverified-findings)), so a caller cannot mistake an unverified record for a passing one.
+`UNVERIFIED` is distinct from `SKIP`. It means the check could not reach the evidence it needed: for TR-SIG-005, a signature that can be verified; for TR-POL-003, a policy bundle that could be read. Each code has a level from which it counts as a failure (TR-SIG-005 from Level 0, TR-POL-003 from Level 2; see [Unverified findings](https://trace.agentrust-io.com/conformance/docs/levels/#unverified-findings)), so a caller cannot mistake an unverified record for a passing one.
 
 ______________________________________________________________________
 
@@ -1327,6 +1327,7 @@ The optional policy resolver is trusted in-process Python code supplied by the c
 
 ### Changed
 
+- **Breaking: Level 0 now rejects unsigned plain TRACE records (trace-spec #668).** TR-SIG-005 still reports a missing signature as `UNVERIFIED`, but the conformance policy counts it as a failure from Level 0. A record that previously passed Level 0 without a signature now fails verification and `report --fail-under 0`. Producers must sign the claim with a verifiable key before seeking any conformance level. The unsigned examples and historical schema-valid vectors remain useful for inspecting claim shape, but they no longer demonstrate a passing Level 0 verdict.
 - **Breaking: TR-ANC-002 requires the registry entry (trace-spec#464).** `--entry` takes one Anchor Format §4 line, and `run()` and `tr_anc.check()` take `entry`. The receipt's `merkle_root` and `leaf_count` must equal the entry's; with no entry, TR-ANC-002 fails as it does with no receipt. The pass message names the entry and says the link from the `transparency` URI to it is not checked (trace-spec#448 finding 21). Tests cover the four worlds from trace-tests#92 and the absent entry.
 - **Breaking: TR-ANC-002 proves inclusion of the complete signed claim.** For `cmcp-runtime` the runner now gives TR-ANC the whole envelope, signature included, as Anchor Format §1 and the reference registry already define the leaf; before, it proved the nested `trace`, so a registry-valid anchor failed and a re-signed envelope with changed gateway fields still passed. `tr_anc.check()` takes `subject`. The entry `ts` must be an ISO-8601 UTC timestamp ending in `Z`. Reported on trace-spec#533 by solloek369-arch and reproduced by dinakarjs.
 - Vendor-neutral placeholders (`example-provider`, `example-model`) in the unsigned vectors and the policy-resolution generator; the policy-resolution set is regenerated and every verdict is unchanged. Signed vectors are untouched.
