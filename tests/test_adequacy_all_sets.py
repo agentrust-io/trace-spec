@@ -312,6 +312,11 @@ MEASURED_ELSEWHERE = {
                         "which examples/runtime-evidence/test_appraisal.py runs in the "
                         "dedicated runtime-evidence job against agent-manifest's verifier "
                         "at a pinned commit",
+    # The fragment, decision, bindings and pins form one example. Individual
+    # files have no Trust Record accept/reject outcome.
+    "wcm-renewal-decision": "tests/test_wcm_renewal_decision.py, which checks the "
+                            "reference schema, three hashes and decision signature "
+                            "and runs the README check on matching and altered inputs",
     # Not loadable here: every record in this set is a valid Trust Record, and the
     # cases differ only in what the reference resolves to in a separate CHAP log,
     # so there is no per-file accept/reject outcome for the criteria to grade.
