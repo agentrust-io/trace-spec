@@ -32,11 +32,21 @@ on:
 
 4. **A weakness shared across a boundary's vectors.** Distinct failure codes are
    not sufficient. Both dependency vectors of the build-provenance set placed
-   their defect last in a list, so a verifier that read one entry of three passed
-   both while still rejecting the absent-list vector, presenting as having
-   implemented the rule. Every check was present; the shortcut was in how many
-   entries each one ran over, so no code went missing and no code-level guard
-   could see it. Found in #169, on a set that already satisfied 1 through 3.
+   their defect last in a list, so a verifier that read only the last entry of
+   three passed both while still rejecting the absent-list vector, presenting as
+   having implemented the rule. Every check was present; the shortcut was in
+   which entries each one ran over, so no code went missing and no code-level
+   guard could see it. #169 found the shared position, on a set that already
+   satisfied 1 through 3. It described the verifier that passed as one that stops
+   early. Measured on that tree, that verifier was told apart by both vectors,
+   and the verifiers that passed were the ones that read the last entry.
+
+   The mirror followed. With both defects moved first, a verifier that read only
+   the first entry passed every vector, and the guard written for it stayed
+   green, because it counted a vector as catching that verifier when the verifier
+   still rejected it. Rejection was the expected outcome. A guard for this
+   criterion compares the whole appraisal the weakened verifier gives with the
+   expected one, and it needs a vector on each side of where the verifier stops.
 
 Criteria 1 and 2 are decidable from the fixtures alone and are implemented here.
 Criteria 3 and 4 need to run the set's own verifier under mutation, so each set

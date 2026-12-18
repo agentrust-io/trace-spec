@@ -31,11 +31,14 @@ isolate its signature result.
 - `action-receipts/`: informative fixture shapes for action-level receipt
   verification. These are not TRACE Trust Records and are not validated against
   `schema/trace-claim.json`.
-- `build-provenance-depth/`: seven vectors that separate the three depths a verifier can
+- `build-provenance-depth/`: fourteen vectors that separate the three depths a verifier can
   stop at when checking `build_provenance`, including an accepting control. Separating
   vectors introduce a rejection or a named depth downgrade, so the stopping point is
   visible in the complete appraisal. The explicit-empty-list fixture pairs with the
-  control to catch a missing-key-only check. Informative: not Trust Records, not
+  control to catch a missing-key-only check. `08` to `13` vary where a defective
+  dependency sits in a list of three and how many there are, so a verifier that skips one
+  of the three positions or inputs, or stops at its first finding, is told apart. `14`
+  repeats `05` under a context that trusts its issuer. Informative: not Trust Records, not
   validated against `schema/trace-claim.json`. See that directory's README.
 - `reproducibility-claim/`: 21 signed Trust Records that pin the shape rules spec
   section 3.1.4 states for the `reproducibility` claim and its `appraisal.re_execution`

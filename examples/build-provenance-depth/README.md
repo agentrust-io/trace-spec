@@ -56,17 +56,25 @@ rather than just observable.
 | `05-…-dependency-publisher-untrusted` | accept | accept | reject | an input's attestation was signed under an untrusted issuer |
 | `06-…-resolved-dependencies-absent` | accept | accept | accept, verified `builder` | the attestation omits `resolvedDependencies` |
 | `07-…-resolved-dependencies-empty` | accept | accept | accept, verified `builder` | the attestation explicitly declares `resolvedDependencies: []` |
+| `08-…-last-dependency-unattested` | accept | accept | accept, verified `builder` | `04` with the unattested input last in the list |
+| `09-…-last-dependency-publisher-untrusted` | accept | accept | reject | `05` with the untrusted-issuer input last in the list |
+| `10-…-middle-dependency-unattested` | accept | accept | accept, verified `builder` | `04` with the unattested input second in the list |
+| `11-…-middle-dependency-publisher-untrusted` | accept | accept | reject | `05` with the untrusted-issuer input second in the list |
+| `12-…-dependency-unattested-then-publisher-untrusted` | accept | accept | reject, verified `builder` | an unattested input, then an untrusted-issuer one |
+| `13-…-dependency-publisher-untrusted-then-unattested` | accept | accept | reject, verified `builder` | `12` with the two defects the other way round |
+| `14-all-depths-accept-publisher-issuer-in-trusted-set` | accept | accept | accept | — (`05` under a context that trusts its issuer) |
 
-`04`, `06` and `07` are the vectors that separate a boundary without rejecting anything, and
+`04`, `06`, `07`, `08` and `10` are the vectors that separate a boundary without rejecting anything, and
 they are why separation is defined over everything the verifier reports rather than over
 rejections. Their evidence never resolves, so a verifier that walks the dependencies
 learns only that it cannot finish — and says so, by recording `builder` and naming the
 missing evidence. A verifier that stopped at `builder` records `builder` too, but with an
-empty `unresolved`: it never looked. That difference is the separation. `05` is the
-neighbouring case where evidence *does* resolve and refutes the record, so it rejects.
+empty `unresolved`: it never looked. That difference is the separation. `05`, `09` and `11` are
+the neighbouring case where evidence *does* resolve and refutes the record, so they reject.
+`12` and `13` are both cases in one record.
 
-`01` is load-bearing in the way a positive control is: without it the set is satisfied
-by a verifier that rejects unconditionally, and every separation below it means nothing.
+`01` is load-bearing in the way a positive control is: nothing is wrong with it. It and
+`14` are the only vectors that ask a verifier to complete `transitive` and report nothing.
 
 Two vectors per boundary, on two different defects, is deliberate. One vector per
 boundary has no margin — a single implementation shortcut that happens to catch that one
@@ -85,7 +93,63 @@ That digest is constructed rather than derived for exactly this reason. The thre
 dependency digests are `sha256("trace-spec/build-provenance-depth/" + purl)` over the
 decoded package URL — `pkg:npm/@example-org/agent-core@1.8.2`, not the `%40` form the
 `resolvedDependencies` entry carries — so they regenerate from the file itself. The
-artifact digest the seven vectors share is a fixed constant and derives from nothing.
+artifact digest the fourteen vectors share is a fixed constant and derives from nothing.
+
+## The same defect at each position in the list
+
+`08` to `11` are `04` and `05` with the defective input moved from first in
+`resolvedDependencies`: to the middle in `10` and `11`, and to last in `08` and `09`.
+Nothing else differs but the name and the description: the record, the rest of the
+evidence and the expected appraisals are those of `04` and `05`.
+
+A verifier that reads part of the list is caught only by a vector whose defect lies
+outside that part. Inside it, the verifier reports the defect as a full reader does. One
+that reads only the first input, or the first two, gives the expected appraisals of `04`
+and `05` and not of `08` and `09`. One that reads only the last input, or the last two,
+gives those of `08` and `09` and not of `04` and `05`. One that reads the two ends and
+skips the middle gives those of all four and not of `10` and `11`.
+
+No list here is longer than three, so a verifier that reads only the first three or more
+inputs of a longer list, or only the last three or more, is not caught. No finite set of
+vectors catches every such verifier.
+
+## Two defects in one list
+
+`12` and `13` have the three inputs of `04` and `05`, with the defects on the other two.
+The input those vectors make defective is attested here under the trusted issuer. Of the
+other two, one has no publisher attestation and one was signed under an untrusted issuer.
+In `12` the unattested input comes before the untrusted-issuer one, and in `13` after it.
+Both expect the same appraisal at `transitive`: the record is rejected for the untrusted
+issuer, and the verifier still records `builder` and names the missing evidence in
+`unresolved`. They are the only vectors in which both of the outcomes this README opens
+with happen in one record.
+
+They catch a verifier that stops at the first defective input. In `12` that verifier
+stops at the unattested input, records `builder` and accepts, which is the downgrade that
+escapes a failure. In `13` it stops at the untrusted issuer and rejects, and what it
+loses is the input it never reached: it records `transitive` and leaves `unresolved`
+empty. The two orders catch different verifiers. One whose check for untrusted issuers
+stops at an unattested input is wrong on `12` and right on `13`, and one whose check for
+unattested inputs stops at an untrusted issuer is the reverse.
+
+In `04`, `05` and `08` to `11` the defective input is the same one, `telemetry@0.4.7`. A
+verifier that chooses what to read by what an input is and not by where it sits, by
+package type or by rank after sorting the list, gives the expected appraisal of all six
+as long as both of its dependency checks still read that input. `12` and `13` make each
+of the other two inputs defective, once for each check, in a list of the same three. So a
+verifier that leaves out any of the three for either check, whatever order they come in,
+is caught.
+
+## The same evidence under another trusted set
+
+`14` is `05` with one change: its context also trusts the issuer that `05` rejects. The
+evidence is the same, and every depth accepts with nothing to report, as for `01`.
+
+In `01` to `13` the context trusts the same one issuer, and every attestation rejected
+for its issuer was signed under the same other one. A verifier that never reads
+`trusted_publisher_issuers`, and trusts that one issuer or refuses that other one by a
+list of its own, gives the expected appraisal of all thirteen. It cannot give those of
+both `05` and `14`, because nothing it reads differs between them.
 
 ## Explicit empty list and its control
 
@@ -157,8 +221,11 @@ vector's verdict at each depth, and separately asserts the properties that keep 
 honest as it changes: verdicts are monotone over depth, no verifier records a depth
 deeper than it attempted, a downgrade always names the evidence that caused it, every
 boundary keeps two vectors separating on distinct defects, every rule is load-bearing
-(delete it and some fixture stops matching), and no rule is exercised by declaration
-alone.
+(delete it and some fixture stops matching), no rule is exercised by declaration alone,
+and each verifier the module builds for four shortcuts in checking the dependencies is
+told apart: one that reads only some positions of a list of three, one that reads only
+some of its inputs, one that stops at the first defective input, and one that keeps a
+list of trusted issuers of its own.
 
 The second and third of those are the machine-checkable half of a rule `docs/verification.md`
 has to state in prose: a record is byte-identical whether the verifier walked the chain or
