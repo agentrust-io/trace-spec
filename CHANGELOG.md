@@ -11,6 +11,22 @@ Format: [Semantic Versioning](https://semver.org/). Spec versions follow `MAJOR.
 
 ## [Unreleased]
 
+- **`examples/build-provenance-depth` gains `08` to `14`, and its early-stop guard now
+  compares appraisals.** On the seven earlier vectors both dependency defects were first
+  in the list, so a verifier that checked only the first entry, or the first two, gave
+  every expected appraisal, and
+  `test_a_verifier_that_stops_early_in_the_dependency_list_is_caught` passed because it
+  counted a vector as catching that verifier when the verifier still rejected it. The
+  guard now compares the whole appraisal with the expected one for a reader of only the
+  first one or two entries, and a new test does the same for a reader of only the last
+  one or two. `08` to `11` are `04` and `05` with the defective input second and last.
+  `12` and `13` carry an unattested input and an untrusted-issuer input in one list, in
+  both orders. `14` is `05` under a context that trusts its issuer. Four tests build the
+  verifiers that take four shortcuts on these lists of three, and fail if one of them
+  gives every expected appraisal: reading only some positions, reading only some of the
+  inputs, stopping at the first defective input, and keeping a list of trusted issuers
+  of its own (#714, by @lywinged). No spec, schema or library change.
+
 - **A task contract may name its run.** An optional `name`, signed with the contract
   (#708, by @rajnisht7).
 
