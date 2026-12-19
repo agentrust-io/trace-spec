@@ -43,8 +43,9 @@ tampered with afterwards — which is why `sign_key` is a build-time parameter h
 and no vector is produced by mutating a finished chain.
 
 **The digest is over UTF-16 code-unit key order, not code-point order.** Section
-3.1.3 states that the two orderings agree across the Basic Multilingual Plane and
-diverge only once an object key contains a supplementary-plane character, and that
+3.1.3 states that the two orderings agree unless, at the first position where two
+keys of one object differ, one has a supplementary-plane character and the other a
+character from U+E000 to U+FFFF, and that
 every vector in this corpus was ASCII and so could not tell an implementation that
 takes the code-point shortcut from one that computes RFC 8785 correctly. Vector 24
 is the vector that spec paragraph names as missing: its root's `cnf.jwk` carries
