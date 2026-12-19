@@ -60,5 +60,7 @@ jobs:
           LC_ALL=C PYTHONUTF8=0 pytest
           LC_ALL=C PYTHONUTF8=0 pytest -c conformance/pyproject.toml conformance/tests
           PYTHONOPTIMIZE=2 pytest tests/test_review_bar.py
+          PYTHONOPTIMIZE=2 pytest tests/test_stack_order.py
           PYTHONOPTIMIZE=2 python tools/check_dashes.py --help
           PYTHONOPTIMIZE=2 python tools/review_bar.py --help
+          PYTHONOPTIMIZE=2 python tools/stack_order.py --help
