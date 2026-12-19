@@ -144,6 +144,67 @@ The long form of this section, written so that an agent session can follow
 it and carrying the brief for that read, is
 [AGENT_CONTRIBUTING.md](https://github.com/agentrust-io/trace-spec/blob/main/AGENT_CONTRIBUTING.md).
 
+## Pull requests that build on one another
+
+In short: merge them from the bottom, and keep the ones above as drafts
+until the one below has merged.
+
+A piece of work is sometimes sent as several pull requests against `main`,
+each branch carrying the commits of the one before it. The one that carries
+another's head commit is above it. Merging the upper one first lands the
+lower one's commits with it. After a squash merge they are on `main` as one
+commit under the upper one's title, and the lower pull request is left open
+with its work already on `main`.
+
+The `Stack order` check fails a pull request that is above another open one
+against the same base branch, unless that one's head commit is on the base
+branch already, and names the one to merge first. It also fails a pull
+request that shares commits the base branch lacks with an open one of a
+lower number when neither carries the other's head commit. That is what a
+stack looks like after the one below is pushed to, amended or rebased: a
+commit that is amended, rebased or cherry-picked counts as the same commit
+while its author email, author date and subject are unchanged, unless the
+base branch has a copy of it already. The commits cannot
+say which of the two is below, so the check takes the lower number to be
+below. It passes a draft, because a draft cannot be merged, and says what
+the draft carries. It compares commits and not changes: a branch that
+carries another pull request's changes in commits with another author
+email, author date or subject, as a squash makes them, is not seen as above
+it.
+
+If you send work this way:
+
+1. Open them from the bottom up, and every one above the first as a draft.
+   A draft can still be reviewed. Say in each description where it sits and
+   which commits are its own, since its diff shows the ones below as well.
+
+2. When the one below gets new commits, bring yours up to date with it.
+   `git rebase --onto LOWER_BRANCH LOWER_HEAD`, where `LOWER_HEAD` is the
+   commit your own commits start from, puts them on its new head. Push
+   review fixes to the one below as new commits where you can: an amend that
+   changes a commit's subject or author email, or resets its date, makes a
+   commit the check cannot match, and the ones above are not held until they
+   are rebased.
+
+3. When the one below has merged, bring your branch up to date with `main`
+   and mark the pull request ready. After a squash merge the branch as it is
+   can conflict with `main`, and so can a plain rebase, because the commits
+   below are on `main` as one new commit. `git rebase --onto origin/main
+   LOWER_HEAD`, with `LOWER_HEAD` as in step 2, keeps only your own commits,
+   after a squash or a rebase merge alike. After a merge commit the commits
+   below are on `main` as they are, and nothing needs rebasing. A rebase is
+   a push, and under this repository's rules a push dismisses the approvals
+   the pull request had.
+
+A Maintainer merging such a set takes the lowest open pull request first.
+
+The check runs when the pull request is opened, pushed to, reopened, marked
+ready or made a draft, and when someone re-runs the job. Nothing else runs
+it: not the pull request below merging, and not a change to any other pull
+request. Each run reads the open pull requests and the base branch as they
+then are, so a pull request keeps its last result until the next of those
+events or a re-run of the job.
+
 ## Using AI to contribute
 
 Use agents. A lot of this was built with them and saying otherwise would be dishonest.
