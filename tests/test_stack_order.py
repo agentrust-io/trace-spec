@@ -49,11 +49,12 @@ UP_TO_DATE = (
 DRAFT = " It is a draft, which cannot be merged, so nothing is stopped."
 
 
-def _shares(number: int, lower: int, *, draft: bool = False) -> str:
+def _shares(number: int, lower: int, *, draft: bool = False, lower_draft: bool = False) -> str:
     """The line for *number* when it shares commits with *lower* alone."""
+    merge = f"Mark #{lower} ready and merge it first" if lower_draft else f"Merge #{lower} first"
     if draft:
-        return f"#{number} shares commits with #{lower}{SHARES}{DRAFT} Merge #{lower} first."
-    return (f"#{number} shares commits with #{lower}{SHARES} Merge #{lower} first, or make "
+        return f"#{number} shares commits with #{lower}{SHARES}{DRAFT} {merge}."
+    return (f"#{number} shares commits with #{lower}{SHARES} {merge}, or make "
             f"#{number} a draft until then.{UP_TO_DATE}")
 
 
@@ -163,6 +164,20 @@ def test_a_draft_below_still_counts_as_open(repo: dict, tmp_path: Path) -> None:
     pulls = [_pull(1, repo["a"], draft=True), _pull(2, repo["b"])]
     code, out = _run(repo, pulls, tmp_path, "--only", "2")
     assert code == 1 and out.startswith("#2 carries the commits of #1, still open. Merging it")
+
+
+def test_a_draft_to_merge_first_is_to_be_marked_ready_first(repo: dict, tmp_path: Path) -> None:
+    # A draft cannot be merged, so the line asks for it to be marked ready first.
+    pulls = [_pull(1, repo["a"], draft=True), _pull(2, repo["b"]), _pull(3, repo["c"], draft=True)]
+    code, out = _run(repo, pulls, tmp_path, "--only", "2")
+    assert code == 1 and "Mark #1 ready and merge it first, or make #2 a draft until then." in out
+    code, out = _run(repo, pulls, tmp_path, "--only", "3")
+    assert code == 0 and out.endswith(f"{DRAFT} Mark #1 ready and merge it first.\n")
+    # Once it is ready, the line says only to merge it first.
+    pulls[0]["draft"] = False
+    code, out = _run(repo, pulls, tmp_path, "--only", "2")
+    assert code == 1 and "Merge #1 first, or make #2 a draft until then." in out
+    assert "Mark #1 ready" not in out
 
 
 def test_a_push_to_the_lower_one_does_not_clear_the_upper_one(
@@ -345,9 +360,10 @@ def test_under_the_second_rule_a_draft_above_passes_and_a_draft_below_counts(
     pulls = [_pull(1, repo["a2"]), _pull(2, repo["b"], draft=True)]
     assert _run(repo, pulls, tmp_path, "--only", "1") == (0, "#1 is above no open pull request.\n")
     assert _run(repo, pulls, tmp_path, "--only", "2") == (0, _shares(2, 1, draft=True) + "\n")
-    # Merging #2 would land commits of the draft below it, as under the first rule.
+    # Merging #2 would land commits of the draft below it, as under the first rule, and
+    # the draft has to be marked ready before it can be merged first.
     pulls = [_pull(1, repo["a2"], draft=True), _pull(2, repo["b"])]
-    assert _run(repo, pulls, tmp_path, "--only", "2") == (1, _shares(2, 1) + "\n")
+    assert _run(repo, pulls, tmp_path, "--only", "2") == (1, _shares(2, 1, lower_draft=True) + "\n")
 
 
 def test_the_lower_number_is_taken_to_be_below(repo: dict, tmp_path: Path) -> None:
@@ -576,7 +592,27 @@ ABSENT = "0" * 40
         # A head that is missing is an error even when it is not the one asked about.
         ("a-and-absent", ["--only", "1"], None, "the head commit of #2 is not in the clone"),
         ([], ["--only", "9"], None, "#9 is not in the list of open pull requests"),
-        ([{"number": 1}], ["--only", "1"], None, "lacks number, head.sha or base.ref"),
+        ([{"number": 1}], ["--only", "1"], None, "has no head.sha string: number 1"),
+        # The list's fields are checked, not coerced: "false" is not a draft, and a number that is
+        # a float, a string or true is not a pull request's number.
+        ("draft-false-string", ["--only", "1"], None, "other than true, false or null: number 1"),
+        ("number-infinity", ["--only", "1"], None, "has a number that is not an integer"),
+        ("number-true", ["--only", "1"], None, "has a number that is not an integer"),
+        ("number-string", ["--only", "1"], None, "has a number that is not an integer"),
+        # A row below the one asked about is checked too: left out or read as closed, it would
+        # pass the one above it.
+        ("lower-state-OPEN", ["--only", "2"], None, "nor closed: number 1, state 'OPEN'"),
+        ("lower-base-ref-null", ["--only", "2"], None, "has no base.ref string: number 1"),
+        ("lower-head-sha-null", ["--only", "2"], None, "has no head.sha string: number 1"),
+        ("lower-draft-one", ["--only", "2"], None, "other than true, false or null: number 1"),
+        ("lower-base-ref-int", ["--only", "2"], None, "has no base.ref string: number 1"),
+        ("lower-head-sha-name", ["--only", "2"], None, "not 40 hexadecimal digits: number 1"),
+        ("lower-head-sha-revision", ["--only", "2"], None, "not 40 hexadecimal digits: number 1"),
+        ("lower-head-sha-short", ["--only", "2"], None, "not 40 hexadecimal digits: number 1"),
+        ("lower-head-sha-40-letters", ["--only", "2"], None, "not 40 hexadecimal digits: number 1"),
+        ("lower-state-true", ["--only", "2"], None, "nor closed: number 1, state True"),
+        # Every open row is checked, whatever its base branch.
+        ("other-base-head-sha-name", ["--only", "2"], None, "not 40 hexadecimal digits: number 3"),
         ({"number": 1}, ["--only", "1"], None, "not a JSON list of objects"),
         ("a", ["--only", "1"], {}, "no commit given for the base branch main"),
         ("a", ["--only", "1", "--base", "main"], {}, "--base takes BRANCH=SHA"),
@@ -592,12 +628,346 @@ def test_what_it_cannot_tell_is_an_error_and_not_a_pass(
         pulls = [_pull(1, repo["a"])]
     elif pulls == "a-and-absent":
         pulls = [_pull(1, repo["a"]), _pull(2, ABSENT)]
+    elif pulls == "draft-false-string":
+        pulls = [{**_pull(1, repo["a"]), "draft": "false"}]
+    elif isinstance(pulls, str) and pulls.startswith("number-"):
+        number = {"number-infinity": float("inf"), "number-true": True, "number-string": "1"}[pulls]
+        pulls = [{**_pull(1, repo["a"]), "number": number}]
+    elif isinstance(pulls, str) and pulls.startswith("lower-"):
+        lower = {
+            "lower-state-OPEN": {"state": "OPEN"},
+            "lower-base-ref-null": {"base": {"ref": None}},
+            "lower-head-sha-null": {"head": {"sha": None}},
+            "lower-draft-one": {"draft": 1},
+            "lower-base-ref-int": {"base": {"ref": 7}},
+            "lower-head-sha-name": {"head": {"sha": "main"}},
+            "lower-head-sha-revision": {"head": {"sha": repo["b"] + "~1"}},
+            "lower-head-sha-short": {"head": {"sha": repo["a"][:7]}},
+            "lower-head-sha-40-letters": {"head": {"sha": "x" * 40}},
+            "lower-state-true": {"state": True},
+        }[pulls]
+        pulls = [{**_pull(1, repo["a"]), **lower}, _pull(2, repo["b"])]
+    elif pulls == "other-base-head-sha-name":
+        other = {**_pull(3, repo["d"], base="other"), "head": {"sha": "main"}}
+        pulls = [_pull(1, repo["a"]), _pull(2, repo["b"]), other]
     code, out = _run(repo, pulls, tmp_path, *extra, bases=bases)
     assert code == 2
     assert out.startswith("Stack order cannot tell: ") and says in out
     assert _run(repo, pulls, tmp_path, *extra, "--annotate", bases=bases)[1].startswith(
         "::error::Stack order cannot tell: "
     )
+
+
+def test_a_null_or_absent_draft_is_read_as_not_a_draft(repo: dict, tmp_path: Path) -> None:
+    # The API gives a draft as true or false. A row with null, or with none, is read as a pull
+    # request that is not a draft, the stricter reading for the one asked about.
+    for upper in ({**_pull(2, repo["b"]), "draft": None},
+                  {k: v for k, v in _pull(2, repo["b"]).items() if k != "draft"}):
+        code, out = _run(repo, [_pull(1, repo["a"]), upper], tmp_path, "--only", "2")
+        assert code == 1 and "Merge #1 first, or make #2 a draft until then." in out
+    lower = {**_pull(1, repo["a"]), "draft": None}
+    code, out = _run(repo, [lower, _pull(2, repo["b"])], tmp_path, "--only", "2")
+    assert code == 1 and "Merge #1 first" in out and "Mark #1 ready" not in out
+
+
+@pytest.mark.parametrize("cut", ["replace-ref", "grafts-file"])
+def test_a_history_cut_without_a_shallow_clone_is_read_whole(tmp_path: Path, cut: str) -> None:
+    # A replace ref or a grafts file can stop the base branch's history as a shallow clone
+    # does, and git does not call that shallow. Read with either, the commits main has below
+    # its head would look like ones it lacks, and #2 would share them with #1.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _commit(path, "root")
+    below = _commit(path, "below")
+    heads = []
+    for number in (1, 2):
+        _git(path, "checkout", "-q", "-b", f"p{number}", below)
+        heads.append(_commit(path, f"p{number}"))
+    _git(path, "checkout", "-q", "main")
+    top = _commit(path, "top")
+    if cut == "replace-ref":
+        _git(path, "replace", "--graft", top)
+    else:
+        (path / ".git" / "info").mkdir(exist_ok=True)
+        (path / ".git" / "info" / "grafts").write_text(top + "\n", encoding="utf-8")
+    if cut == "grafts-file" and _git(path, "rev-list", "--count", "main") != "1":
+        pytest.skip("this git does not read a grafts file")
+    assert _git(path, "rev-list", "--count", "main") == "1"
+    assert _git(path, "rev-parse", "--is-shallow-repository") == "false"
+    pulls = [_pull(1, heads[0]), _pull(2, heads[1])]
+    code, out = _run({"path": path, "main": top}, pulls, tmp_path, "--only", "2")
+    assert (code, out) == (0, "#2 is above no open pull request.\n")
+
+
+@pytest.mark.parametrize("cut", ["replace-ref", "grafts-file"])
+def test_a_history_cut_without_a_shallow_clone_does_not_mislead_the_first_rule(
+    tmp_path: Path, cut: str
+) -> None:
+    # #1's head is on main below the cut. Read with the cut, main would lack it, and #2, built on
+    # it, would be above an open pull request whose work has landed.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _commit(path, "root")
+    landed = _commit(path, "landed")
+    top = _commit(path, "top")
+    _git(path, "checkout", "-q", "-b", "p2", landed)
+    above = _commit(path, "above")
+    _git(path, "checkout", "-q", "main")
+    if cut == "replace-ref":
+        _git(path, "replace", "--graft", top)
+    else:
+        (path / ".git" / "info").mkdir(exist_ok=True)
+        (path / ".git" / "info" / "grafts").write_text(top + "\n", encoding="utf-8")
+    if cut == "grafts-file" and _git(path, "rev-list", "--count", "main") != "1":
+        pytest.skip("this git does not read a grafts file")
+    assert _git(path, "rev-list", "--count", "main") == "1"
+    pulls = [_pull(1, landed), _pull(2, above)]
+    code, out = _run({"path": path, "main": top}, pulls, tmp_path, "--only", "2")
+    assert (code, out) == (0, "#2 is above no open pull request.\n")
+
+
+def test_a_head_sha_in_capitals_is_the_same_commit(repo: dict, tmp_path: Path) -> None:
+    # git reads a commit id in either case, and so does the list's check of one.
+    pulls = [_pull(1, repo["a"].upper()), _pull(2, repo["b"])]
+    code, out = _run(repo, pulls, tmp_path, "--only", "2")
+    assert code == 1 and out.startswith("#2 carries the commits of #1, still open.")
+
+
+def test_two_pull_requests_with_one_head_in_two_cases_are_not_compared(
+    repo: dict, tmp_path: Path
+) -> None:
+    # The id in capitals is the same commit, and two pull requests with one head commit are not
+    # compared with each other.
+    pulls = [_pull(3, repo["b"]), _pull(7, repo["b"].upper())]
+    for only in ("3", "7"):
+        code, out = _run(repo, pulls, tmp_path, "--only", only)
+        assert (code, out) == (0, f"#{only} is above no open pull request.\n")
+
+
+def test_an_event_head_in_capitals_is_the_head_the_list_gives(repo: dict, tmp_path: Path) -> None:
+    # The event's head commit is compared in lower case too: given in capitals, it is still the
+    # head #3 has, and the two are not compared.
+    pulls = [_pull(3, repo["b"]), _pull(7, repo["b"])]
+    code, out = _run(repo, pulls, tmp_path, "--only", "7", "--event-head", repo["b"].upper())
+    assert (code, out) == (0, "#7 is above no open pull request.\n")
+
+
+def test_a_closed_row_is_left_out_unread(repo: dict, tmp_path: Path) -> None:
+    # A closed pull request is no one's to wait for, whatever else its row holds.
+    closed = {**_pull(1, repo["a"]), "state": "closed", "head": {"sha": None}, "number": "1"}
+    assert _run(repo, [closed, _pull(2, repo["b"])], tmp_path, "--only", "2") == (
+        0, "#2 is above no open pull request.\n"
+    )
+
+
+def test_the_same_instant_in_another_time_zone_is_the_same_commit(tmp_path: Path) -> None:
+    # The key holds the author date as a Unix time, so a copy that writes the same instant in
+    # another time zone is the same commit, and the pull request that carries it shares it.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    tree = _git(path, "rev-parse", f"{root}^{{tree}}")
+
+    def made(zone: str, parent: str, message: bytes) -> str:
+        who = f"t <t@example.invalid> 1700000000 {zone}"
+        body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\n".encode()
+        done = subprocess.run(
+            ["git", "-C", str(path), "hash-object", "-t", "commit", "-w", "--stdin"],
+            input=body + message + b"\n", capture_output=True, check=True,
+        )
+        return done.stdout.decode().strip()
+
+    lower = made("+0000", root, b"shared")
+    copy = made("+1300", root, b"shared")
+    above = made("+0000", copy, b"above")
+    pulls = [_pull(1, lower), _pull(2, above)]
+    assert stack_order.beside(path, pulls, {"main": root}) == {1: [], 2: [1]}
+
+
+def test_a_subject_that_ends_in_a_character_strip_takes_off_is_its_own(tmp_path: Path) -> None:
+    # Read with each line stripped, "x\x0b" and "x" from one author in one second would be one
+    # subject, and the two commits one commit.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    pulls = [_pull(1, _raw_commit(path, root, b"x\x0b", 1700000000)),
+             _pull(2, _raw_commit(path, root, b"x", 1700000000))]
+    assert stack_order.beside(path, pulls, {"main": root}) == {1: [], 2: []}
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg is not installed")
+def test_signed_commits_put_no_signature_lines_in_the_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With log.showSignature set, git log writes gpg's lines before each signed commit, and two
+    # pull requests whose commits one key signed would share them.
+    home = tmp_path / "gnupg"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("GNUPGHOME", str(home))
+    try:
+        _signed_and_shown(tmp_path)
+    finally:
+        # gpg starts an agent for the home; stop it, so that no run leaves one behind.
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"],
+                       capture_output=True)
+
+
+def _signed_and_shown(tmp_path: Path) -> None:
+    """Two pull requests with one commit each, signed by one key, in a clone that sets
+    log.showSignature: git log shows gpg's lines, and the tool shares nothing."""
+    subprocess.run(
+        ["gpg", "--batch", "--quiet", "--passphrase", "", "--quick-gen-key",
+         "t <t@example.invalid>", "ed25519", "sign", "never"],
+        check=True, capture_output=True,
+    )
+    listed = subprocess.run(["gpg", "--list-secret-keys", "--with-colons"],
+                            check=True, capture_output=True, text=True).stdout
+    key = next(line.split(":")[9] for line in listed.splitlines() if line.startswith("fpr:"))
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    heads = []
+    for number in (1, 2):
+        _git(path, "checkout", "-q", "-b", f"p{number}", root)
+        (path / f"{number}.txt").write_text(str(number), encoding="utf-8")
+        _git(path, "add", "-A")
+        _git(path, "-c", "gpg.format=openpgp", "-c", f"user.signingkey={key}",
+             "commit", "-q", "-S", "-m", f"one {number}")
+        heads.append(_git(path, "rev-parse", "HEAD"))
+    _git(path, "config", "log.showSignature", "true")
+    shown = subprocess.run(["git", "-C", str(path), "log", "-1", "--format=%s", heads[0]],
+                           capture_output=True, text=True).stdout
+    assert "gpg:" in shown
+    pulls = [_pull(1, heads[0]), _pull(2, heads[1])]
+    assert stack_order.beside(path, pulls, {"main": root}) == {1: [], 2: []}
+
+
+def test_a_line_the_locale_cannot_write_is_printed_with_escapes(repo: dict, tmp_path: Path) -> None:
+    # Under the C locale with UTF-8 mode off, a base branch named in letters the locale cannot
+    # write is still named, with escapes, and the run says it cannot tell.
+    listed = tmp_path / "pulls.json"
+    listed.write_text(json.dumps([_pull(1, repo["a"], base="caf\u00e9")]), encoding="utf-8")
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0"}
+    done = subprocess.run(
+        [*TOOL_RUN, "--repo", str(repo["path"]), "--pulls", str(listed), "--only", "1",
+         "--base", f"main={repo['main']}"], capture_output=True, env=env,
+    )
+    assert done.returncode == 2, done.stderr
+    assert done.stdout == b"Stack order cannot tell: no commit given for the base branch caf\\xe9\n"
+
+
+def _raw_commit(path: Path, parent: str, message: bytes, when: int = 1700000000) -> str:
+    """A commit written as an object, so that its message keeps bytes `git commit` would
+    re-encode, with *parent*'s tree and an author and committer date of *when*."""
+    tree = _git(path, "rev-parse", f"{parent}^{{tree}}")
+    who = f"t <t@example.invalid> {when} +0000"
+    head = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\n"
+    body = head.encode() + message + b"\n"
+    done = subprocess.run(["git", "-C", str(path), "hash-object", "-t", "commit", "-w", "--stdin"],
+                          input=body, capture_output=True, check=True)
+    return done.stdout.decode().strip()
+
+
+def _two_from_root(tmp_path: Path, first: bytes, second: bytes) -> tuple[Path, str, list[dict]]:
+    """A repository with two branches off its root commit, whose commit messages are *first*
+    and *second* as bytes, and the two as pull requests 1 and 2. A message that is not UTF-8
+    is written as an object, since `git commit` would re-encode it."""
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    pulls = []
+    for number, message in ((1, first), (2, second)):
+        try:
+            message.decode("utf-8")
+        except UnicodeDecodeError:
+            pulls.append(_pull(number, _raw_commit(path, root, message, 1700000000 + number)))
+            continue
+        _git(path, "checkout", "-q", "-b", f"p{number}", root)
+        (path / f"{number}.txt").write_text(str(number), encoding="utf-8")
+        (tmp_path / "message").write_bytes(message)
+        _git(path, "add", "-A")
+        _git(path, "commit", "-q", "-F", str(tmp_path / "message"))
+        pulls.append(_pull(number, _git(path, "rev-parse", "HEAD")))
+    return path, root, pulls
+
+
+# The characters other than "\n" at which str.splitlines ends a line.
+SPLITLINES = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("separator", SPLITLINES)
+def test_a_subject_is_one_line_whatever_characters_it_holds(tmp_path: Path, separator: str) -> None:
+    # git ends a line of its log with "\n" alone. str.splitlines would end one at each of these
+    # as well, and a pipe in text mode turns "\r" into "\n", so two subjects with the same
+    # ending after one of them would share it.
+    first = f"independent A{separator}same suffix".encode()
+    second = f"independent B{separator}same suffix".encode()
+    path, root, pulls = _two_from_root(tmp_path, first, second)
+    assert stack_order.beside(path, pulls, {"main": root}) == {1: [], 2: []}
+
+
+NOT_ASCII = [("café".encode(), "naïve".encode()), (b"caf\xe9", b"na\xefve")]
+TOOL_RUN = [sys.executable, str(TOOL)]
+
+
+@pytest.mark.parametrize("subjects", NOT_ASCII)
+def test_a_subject_that_is_not_ascii_is_read_under_the_c_locale(
+    tmp_path: Path, subjects: tuple
+) -> None:
+    # The tool run in a process of its own under the C locale with UTF-8 mode off, where decoding
+    # with the locale is ASCII, on subjects in UTF-8 and on subjects in bytes that are not UTF-8,
+    # which a commit message can hold.
+    path, root, pulls = _two_from_root(tmp_path, *subjects)
+    if not subjects[0].isascii():
+        log = ["git", "-C", str(path), "log", "-1", "--format=%s", pulls[0]["head"]["sha"]]
+        printed = subprocess.run(log, capture_output=True, check=True).stdout
+        assert printed == subjects[0] + b"\n"
+    listed = tmp_path / "pulls.json"
+    listed.write_text(json.dumps(pulls), encoding="utf-8")
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0"}
+    done = subprocess.run(
+        [*TOOL_RUN, "--repo", str(path), "--pulls", str(listed), "--only", "2",
+         "--base", f"main={root}"], capture_output=True, text=True, env=env, encoding="utf-8",
+    )
+    assert (done.returncode, done.stdout) == (0, "#2 is above no open pull request.\n"), done.stderr
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\r"])
+def test_a_base_commit_with_a_line_separator_does_not_hide_a_shared_one(
+    tmp_path: Path, separator: str
+) -> None:
+    # Read with str.splitlines, or through a pipe in text mode for "\r", a base commit with the
+    # same author and date whose subject is "fix", the separator and more would put the key of
+    # a "fix" commit among the base branch's.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    fix = _raw_commit(path, root, b"fix", 1700000000)
+    pulls = [_pull(1, _raw_commit(path, fix, b"one", 1700000001)),
+             _pull(2, _raw_commit(path, fix, b"two", 1700000002))]
+    main = _raw_commit(path, root, f"fix{separator}more".encode(), 1700000000)
+    assert stack_order.beside(path, pulls, {"main": main}) == {1: [], 2: [1]}
+
+
+def test_two_subjects_that_differ_only_in_bytes_that_are_not_utf8_are_two_commits(
+    tmp_path: Path,
+) -> None:
+    # Decoded with errors="replace" or "ignore", "caf\xe9" and "caf\xe8" would be one subject,
+    # and two commits with the same author and second would be one commit.
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    root = _commit(path, "root")
+    pulls = [_pull(1, _raw_commit(path, root, b"caf\xe9", 1700000000)),
+             _pull(2, _raw_commit(path, root, b"caf\xe8", 1700000000))]
+    assert stack_order.beside(path, pulls, {"main": root}) == {1: [], 2: []}
 
 
 def test_a_repository_that_is_not_one_is_an_error(repo: dict, tmp_path: Path) -> None:
@@ -612,6 +982,84 @@ def test_a_repository_that_is_not_one_is_an_error(repo: dict, tmp_path: Path) ->
     assert printed.getvalue() == (
         f"Stack order cannot tell: {tmp_path / 'not-a-repository'} is not a git repository\n"
     )
+
+
+def test_a_shallow_clone_is_an_error(tmp_path: Path) -> None:
+    # Shallow at the head of main, the clone lacks main's older history, so two pull
+    # requests built on an older commit of main would seem to share that commit.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    root = _commit(origin, "root")
+    tips = {}
+    for number, name in ((1, "one"), (2, "two")):
+        _git(origin, "checkout", "-q", "-b", name, root)
+        tips[number] = _commit(origin, name)
+    _git(origin, "checkout", "-q", "main")
+    _commit(origin, "m1")
+    main = _commit(origin, "m2")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)], check=True)
+    _git(clone, "fetch", "-q", "origin", "one:refs/heads/one", "two:refs/heads/two")
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+    shallow = {"path": clone, "main": main}
+    pulls = [_pull(n, sha) for n, sha in tips.items()]
+    assert _run(shallow, pulls, tmp_path, "--only", "2") == (2, (
+        f"Stack order cannot tell: {clone} is a shallow clone, where a commit the base branch "
+        "has can look like one it lacks; fetch its whole history (git fetch --unshallow)\n"))
+    # Without the refusal it would fail #2 for the commit both are built on.
+    assert stack_order.beside(clone, pulls, {"main": main}) == {1: [], 2: [1]}
+    _git(clone, "fetch", "-q", "--unshallow", "origin")
+    assert stack_order.beside(clone, pulls, {"main": main}) == {1: [], 2: []}
+    above_none = "#2 is above no open pull request.\n"
+    assert _run(shallow, pulls, tmp_path, "--only", "2") == (0, above_none)
+
+
+def test_a_shallow_clone_would_mislead_the_first_rule_too(tmp_path: Path) -> None:
+    # #5's branch reached main by a merge commit older than the shallow boundary, and #6 is
+    # built on it. In the shallow clone #5's head looks unmerged, so the first rule would say
+    # #6 carries it; the tool refuses, and after --unshallow #6 is above nothing.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    root = _commit(origin, "root")
+    _git(origin, "checkout", "-q", "-b", "e", root)
+    e = _commit(origin, "e")
+    _git(origin, "checkout", "-q", "-b", "f", e)
+    f = _commit(origin, "f")
+    _git(origin, "checkout", "-q", "main")
+    _git(origin, "merge", "-q", "--no-ff", "--no-edit", e)
+    main = _commit(origin, "m2")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)], check=True)
+    _git(clone, "fetch", "-q", "origin", "e:refs/heads/e", "f:refs/heads/f")
+    pulls = [_pull(5, e), _pull(6, f)]
+    assert _run({"path": clone, "main": main}, pulls, tmp_path, "--only", "6")[0] == 2
+    assert stack_order.below(clone, pulls, {"main": main}) == {5: [], 6: [5]}
+    _git(clone, "fetch", "-q", "--unshallow", "origin")
+    assert stack_order.below(clone, pulls, {"main": main}) == {5: [], 6: []}
+
+
+@pytest.mark.parametrize("where", ["subdirectory", "worktree"])
+def test_a_shallow_clone_is_refused_from_a_subdirectory_or_a_worktree(
+    tmp_path: Path, where: str
+) -> None:
+    # git answers for the repository wherever --repo points inside it, where a test of a file
+    # .git/shallow under --repo would find none.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    root = _commit(origin, "root")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)], check=True)
+    if where == "subdirectory":
+        inside = clone / "sub"
+        inside.mkdir()
+    else:
+        inside = tmp_path / "linked"
+        _git(clone, "worktree", "add", "-q", "--detach", str(inside))
+    code, out = _run({"path": inside, "main": root}, [_pull(1, root)], tmp_path, "--only", "1")
+    assert code == 2 and "is a shallow clone" in out
 
 
 def test_a_list_that_cannot_be_read_is_an_error(repo: dict, tmp_path: Path) -> None:
@@ -632,6 +1080,10 @@ def test_git_that_cannot_be_run_or_fails_is_an_error(
     real = stack_order._git
     cases = (
         (lambda args: args[:2] == ("merge-base", "--is-ancestor"), "git merge-base failed for "),
+        (
+            lambda args: args[:2] == ("rev-parse", "--is-shallow-repository"),
+            "git rev-parse --is-shallow-repository failed for ",
+        ),
         (lambda args: args[:1] == ("log",), "git log failed for "),
         # Only the log of the base branch, read for its copies of shared commits.
         (lambda args: args[:1] == ("log",) and ".." not in args[-1], "git log failed for "),
@@ -652,6 +1104,31 @@ def test_git_that_cannot_be_run_or_fails_is_an_error(
     monkeypatch.setenv("PATH", str(tmp_path / "no-git-here"))
     code, out = _run(repo, pulls, tmp_path, "--only", "2")
     assert code == 2 and out.startswith("Stack order cannot tell: git could not be run: ")
+
+
+def test_what_git_writes_on_a_failure_is_its_error_alone(repo: dict) -> None:
+    # With a grafts file of os.devnull, git would write its advice on grafts files before every
+    # error it reports, and what git writes on a failure goes into the tool's message.
+    done = stack_order._git(repo["path"], "merge-base", "--is-ancestor", repo["a"], "1" * 40)
+    assert done.returncode == 128
+    assert done.stderr.startswith("fatal: ") and "hint:" not in done.stderr
+
+
+def test_a_git_that_does_not_say_whether_the_clone_is_shallow_is_an_error(
+    repo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # git before 2.15 prints back an option of rev-parse it does not know, and that is not "false".
+    real = stack_order._git
+
+    def old_git(repo_path: Path, *args: str):
+        if args == ("rev-parse", "--is-shallow-repository"):
+            return subprocess.CompletedProcess(args, 0, "--is-shallow-repository\n", "")
+        return real(repo_path, *args)
+
+    monkeypatch.setattr(stack_order, "_git", old_git)
+    code, out = _run(repo, [_pull(1, repo["a"])], tmp_path, "--only", "1")
+    assert code == 2
+    assert out.startswith("Stack order cannot tell: git does not say whether ")
 
 
 def test_the_tool_answers_help_with_docstrings_stripped() -> None:

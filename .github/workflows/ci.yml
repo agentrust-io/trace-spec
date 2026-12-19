@@ -35,7 +35,7 @@ jobs:
           pip install --no-deps -e .
 
       - name: Lint
-        run: ruff check src tests scripts
+        run: ruff check src tests scripts tools
 
       # House style is no em dashes in what we publish. The rule was already
       # stated and the repository still carried 601 of them, because prose
@@ -44,8 +44,12 @@ jobs:
       - name: House style (no em dashes)
         run: python tools/check_dashes.py
 
+      # tools/stack_order.py runs in the Stack order check on pull requests,
+      # so it is type-checked here as well.
       - name: Type check
-        run: mypy src/agentrust_trace
+        run: |
+          mypy src/agentrust_trace
+          mypy tools/stack_order.py
 
       - name: Test
         run: pytest --cov=agentrust_trace --cov-report=term-missing
