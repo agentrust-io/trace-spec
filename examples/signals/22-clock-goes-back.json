@@ -1,0 +1,173 @@
+{
+  "description": "a clock that goes back: chain order for tools, time for time",
+  "contract": {
+    "v": "agentrust-task-contract/experimental-v1",
+    "requester": {
+      "id": "workload:test",
+      "key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+      }
+    },
+    "task": {
+      "statement_commitment": "sha256:6293376e02d47f03fb90904865d70bedc582f586bc59f9cd6f316f0747b50d18"
+    },
+    "edge_keys": {
+      "wrapper": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+        }
+      ],
+      "cmcp": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+        }
+      ]
+    },
+    "tier": "quick",
+    "limits": {
+      "max_seconds": 1
+    },
+    "sig": {
+      "alg": "Ed25519",
+      "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
+      "value": "0wfOCbCDpDH3Vjs3Lk-vlPGmaWSdkS-64RhsHSeSt3B30G69X1X3_SxZnpv0D5r7oEVxIHUIQY8eZWOkobz3AQ"
+    }
+  },
+  "blocks": [
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "edge": "wrapper",
+      "seq": 0,
+      "prev": null,
+      "parents": [],
+      "kind": "run_start",
+      "t": {
+        "observed_at": 1794700000000
+      },
+      "body": {
+        "contract": "sha256:7e79a82ef13fdea88fdfb0eb410501f3a6300c5afbcec3d2ac927af91ce95b6a"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "saUGt6GR4q6bifG-LUwjqUL15c3JkiykdKO_IUR0TyJLdFA6nVU9VmUXCm6vfm4ATGO2vj24ZQCnoK6TJHovBw"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:c05d11eec659dfa0f8dd92446e87ab316d4448b1e875631560967a9828821f7b",
+      "edge": "cmcp",
+      "seq": 0,
+      "prev": "sha256:c05d11eec659dfa0f8dd92446e87ab316d4448b1e875631560967a9828821f7b",
+      "parents": [],
+      "kind": "tool_call",
+      "t": {
+        "observed_at": 1794700005000
+      },
+      "body": {
+        "tool": "a",
+        "args": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "decision": "allow"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
+        "value": "vxb8lME5c5f9-dCMVYatO1MjOaNm5_xXl-5JcjtnOSRrHswJkAlJ2WGQC7DCVsIWHX4w28nVDryxf7UcN5PqCw"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:c05d11eec659dfa0f8dd92446e87ab316d4448b1e875631560967a9828821f7b",
+      "edge": "cmcp",
+      "seq": 1,
+      "prev": "sha256:1709db76418fa9c77baf9508e99f197fc5e7eb2352bfb7b7cdb42fc31a17cd5d",
+      "parents": [],
+      "kind": "tool_call",
+      "t": {
+        "observed_at": 1794700000200
+      },
+      "body": {
+        "tool": "a",
+        "args": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000002",
+        "decision": "allow"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
+        "value": "eZNENDHVTQ7hkVxfOa9r4oHnk3W3bC8UxwjsyKxdUO_3EDKHDnOwr_vKBRh4whYUHb7zBmixtNnP1yrJShmrDQ"
+      }
+    },
+    {
+      "v": "behavior-trace-block/experimental-v1",
+      "run_id": "sha256:c05d11eec659dfa0f8dd92446e87ab316d4448b1e875631560967a9828821f7b",
+      "edge": "wrapper",
+      "seq": 1,
+      "prev": "sha256:c05d11eec659dfa0f8dd92446e87ab316d4448b1e875631560967a9828821f7b",
+      "parents": [],
+      "kind": "run_end",
+      "t": {
+        "observed_at": 1794700000400
+      },
+      "body": {
+        "outcome": "completed"
+      },
+      "sig": {
+        "alg": "Ed25519",
+        "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+        "value": "hMPjRYfXYIVOoysO3mpYiK4ydBaxxrBCnF-hoIvp_V4VaV8ksM-t8iVJiGEzrnC4WKRzUPxVDX50L60kj_M6BA"
+      }
+    }
+  ],
+  "expected": {
+    "ruleset": "agentrust-signals/experimental-v1",
+    "verification": {
+      "classification": "verified",
+      "codes": []
+    },
+    "signals": [
+      {
+        "signal": "budget",
+        "severity": "hard",
+        "block": "sha256:1709db76418fa9c77baf9508e99f197fc5e7eb2352bfb7b7cdb42fc31a17cd5d",
+        "limit": "max_seconds",
+        "percent": 100,
+        "used": 5000,
+        "of": 1000,
+        "basis": "edge_clock"
+      },
+      {
+        "signal": "budget",
+        "severity": "info",
+        "block": "sha256:1709db76418fa9c77baf9508e99f197fc5e7eb2352bfb7b7cdb42fc31a17cd5d",
+        "limit": "max_seconds",
+        "percent": 50,
+        "used": 5000,
+        "of": 1000,
+        "basis": "edge_clock"
+      },
+      {
+        "signal": "budget",
+        "severity": "info",
+        "block": "sha256:1709db76418fa9c77baf9508e99f197fc5e7eb2352bfb7b7cdb42fc31a17cd5d",
+        "limit": "max_seconds",
+        "percent": 80,
+        "used": 5000,
+        "of": 1000,
+        "basis": "edge_clock"
+      },
+      {
+        "signal": "first_touch.tool",
+        "severity": "info",
+        "block": "sha256:1709db76418fa9c77baf9508e99f197fc5e7eb2352bfb7b7cdb42fc31a17cd5d",
+        "tool": "a",
+        "decision": "allow"
+      }
+    ]
+  }
+}

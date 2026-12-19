@@ -1,6 +1,6 @@
 """Build the behavior-trace vectors (docs/rfcs/behavior-trace.md).
 
-Uses raw primitives only, not prototype/behavior_trace.py, so the vectors
+Uses raw primitives only, not agentrust_trace.behavior, so the vectors
 check that code instead of copying it. Keys come from fixed seeds and Ed25519
 is deterministic, so every run writes the same bytes.
 
