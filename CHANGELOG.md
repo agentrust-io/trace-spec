@@ -11,6 +11,33 @@ Format: [Semantic Versioning](https://semver.org/). Spec versions follow `MAJOR.
 
 ## [Unreleased]
 
+- **A task contract may name its run.** An optional `name`, signed with the contract
+  (#708, by @rajnisht7).
+
+- **Live edges.** `agentrust_trace.edge.LiveEdge` writes heartbeats on time and on
+  count, naming the other edges' latest blocks shared through a `TipBoard` (#707, by
+  @rajnisht7).
+
+- **Experimental deviation signals.** Rules that compute facts about a behavior-trace
+  run from its blocks and task contract (scope, plan, first touches, loops, failure
+  streaks, budgets, baselines, silence, missed heartbeats), in Python and TypeScript
+  with 25 shared vectors (#706, by @rajnisht7). Binds nothing.
+
+- **Experimental task contracts.** A requester-signed statement of what an agent run may
+  do and which keys sign its record: RFC, schema, Python and TypeScript verifiers, and
+  35 vectors (#705, by @rajnisht7). Binds nothing.
+
+- **Writing behavior-trace blocks at an edge.** `agentrust_trace.edge` signs and
+  schema-checks each block of an edge's chain, commits content as HMACs under the run's
+  key, and reads the run file a wrapper writes for each edge (#704, by @rajnisht7).
+
+- **The behavior-trace block library is in the SDK.** `agentrust_trace.behavior`
+  (`sign_block`, `block_digest`, `verify_run`) replaces `prototype/behavior_trace.py`,
+  which stays as an alias; the block schema is packaged with it (#703, by @rajnisht7).
+
+- Show how to match a verified `condition-appraisal` finding to a caller's own
+  deliverable and criteria (#713, by @chernistry).
+
 - **The AGT and sandbox adapters validate `data_class`, string and URI fields, and the
   policy and appraisal enums, when they are constructed and again in
   `build_trust_record`.** `data_class`, `model_provider` and `model_id`, and when given
