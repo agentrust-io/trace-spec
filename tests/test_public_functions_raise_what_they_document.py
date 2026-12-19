@@ -52,7 +52,9 @@ from typing import Any
 import pytest
 
 import agentrust_trace as at
-from agentrust_trace import (citation, content_marking, delegation, generate_key, intent_bridge,
+from agentrust_trace import (behavior, citation, content_marking, contract, delegation, edge,
+                             generate_key, signals,
+                             intent_bridge,
                              key_to_jwk, platform_measurement, provenance, revocation, sign,
                              successor_observation, validate)
 
@@ -68,6 +70,12 @@ JUNK: tuple[Any, ...] = (
 #: public function in that module is a leak: a caller written against the documented
 #: contract does not catch it.
 DOCUMENTED: dict[str, tuple[str, ...]] = {
+    # Bad blocks inside a run are reported as codes; only a malformed argument raises.
+    "behavior": ("ValueError",),
+    "edge": ("ValueError",),
+    # Like behavior: a bad contract or run is reported as codes.
+    "contract": ("ValueError",),
+    "signals": ("ValueError",),
     "citation": ("ValueError",),
     "delegation": ("DelegationError",),
     "platform_measurement": ("ValueError",),
@@ -96,10 +104,29 @@ _JWK = key_to_jwk(_KEY)
 _RECORD_BYTES = json.dumps(
     {"eat_profile": "x", "subject": "spiffe://e.example/agent/a"}
 ).encode()
+# A run for open_edge. Its blocks path is never opened: the sweep passes a sink.
+_RUN = edge.RunContext(
+    run_id="sha256:" + "1" * 64, edge_key=_KEY, commitment_key=b"k" * 32,
+    blocks=pathlib.Path("/nonexistent/blocks.jsonl"),
+)
+_DISCARD: Callable[[Any], None] = lambda _block: None  # noqa: E731
 _AUTHORIZATION = {"iss": "https://a.example", "sub": "urn:agent:x", "iat": int(time.time())}
 
 #: name -> a call varying only the first positional argument.
 CALLS: dict[str, Callable[[Any], Any]] = {
+    "behavior.block_digest": behavior.block_digest,
+    "behavior.sign_block": lambda v: behavior.sign_block(v, _KEY),
+    "behavior.verify_run": lambda v: behavior.verify_run(v, {}),
+    "edge.start_run": edge.start_run,
+    "edge.read_jsonl": edge.read_jsonl,
+    "edge.identifier": edge.identifier,
+    "edge.load_run_file": edge.load_run_file,
+    "edge.open_edge": lambda v: edge.open_edge(v, "cmcp"),
+    "contract.contract_digest": contract.contract_digest,
+    "contract.sign_contract": lambda v: contract.sign_contract(v, _KEY),
+    "contract.verify_contract": contract.verify_contract,
+    "contract.verify_contracted_run": lambda v: contract.verify_contracted_run(v, {}),
+    "signals.run_report": lambda v: signals.run_report(v, {}),
     "citation.check_citations": lambda v: citation.check_citations(v, None),
     "delegation.parent_record_hash": delegation.parent_record_hash,
     "delegation.verify_delegation_link":
@@ -164,6 +191,8 @@ CALLS: dict[str, Callable[[Any], Any]] = {
 #: arguments are keyword arguments and are swept below.
 NO_ARGUMENT_TO_SWEEP = {
     "sign.generate_key", "sign.load_signing_key",
+    # Takes nothing: returns fresh random bytes.
+    "edge.new_commitment_key",
     # Takes nothing: reads the packaged schema files and returns the eat_profile URIs they
     # declare. Its one failure mode is a build with no usable schema, which it raises
     # RuntimeError for and which `test_sign.py` covers.
@@ -218,6 +247,31 @@ _TRUST_RECORD = _VECTOR["records"][0]
 #: baseline is asserted to succeed before anything is varied, so a leak reported here
 #: is from the varied parameter and not from a baseline that was already broken.
 KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] = {
+    "behavior.sign_block": (lambda: {"block": {"kind": "run_start"}, "key": _KEY}, ("key",)),
+    "behavior.verify_run": (
+        lambda: {"blocks": [], "pinned_keys": {}, "max_blocks": 10},
+        ("pinned_keys", "max_blocks"),
+    ),
+    "edge.start_run": (
+        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None},
+        ("contract", "manifest", "sink", "clock"),
+    ),
+    "edge.open_edge": (
+        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False},
+        ("edge", "sink", "clock"),
+    ),
+    "contract.sign_contract": (lambda: {"contract": {}, "key": _KEY}, ("key",)),
+    "contract.verify_contract": (
+        lambda: {"contract": {}, "trusted_requesters": None}, ("trusted_requesters",),
+    ),
+    "contract.verify_contracted_run": (
+        lambda: {"blocks": [], "contract": {}, "trusted_requesters": None, "max_blocks": 10},
+        ("contract", "trusted_requesters", "max_blocks"),
+    ),
+    "signals.run_report": (
+        lambda: {"blocks": [], "contract": {}, "trusted_requesters": None, "max_blocks": 10},
+        ("contract", "trusted_requesters", "max_blocks"),
+    ),
     "citation.check_citations": (
         lambda: {"record": _TRUST_RECORD, "resolver": None}, ("resolver",),
     ),
@@ -344,6 +398,9 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
 #: Parameters swept by neither table, each with the reason. Empty is the goal; a
 #: reason that stops being true is what the coverage test is for.
 UNSWEPT_PARAMETERS: dict[str, str] = {
+    "edge.open_edge.timer":
+        "A flag read as true or false; a truthy junk value would start a heartbeat "
+        "thread per sweep value. Its two values are exercised by test_behavior_edge.py",
     "provenance.tool_catalog_hash.format":
         "Version inputs exercised by test_provenance_v2.test_no_unknown_version_fallback",
 }
@@ -396,7 +453,9 @@ def test_every_public_function_is_either_swept_or_declared_unsweepable() -> None
 
 
 def _module_of(name: str) -> Any:
-    return {"citation": citation, "content_marking": content_marking,
+    return {"behavior": behavior, "edge": edge, "contract": contract, "signals": signals,
+            "citation": citation,
+            "content_marking": content_marking,
             "delegation": delegation,
             "intent_bridge": intent_bridge, "platform_measurement": platform_measurement,
             "provenance": provenance, "revocation": revocation, "sign": sign,
@@ -470,6 +529,14 @@ def test_no_keyword_argument_leaks_an_undocumented_exception(name: str, param: s
 #: One (parameter, value) per keyword-swept function that must reach the function and
 #: come back as the documented refusal, so a clean sweep above means the call arrived.
 KEYWORD_REACHES: dict[str, tuple[str, Any, str]] = {
+    "behavior.sign_block": ("key", "a-string", "ValueError"),
+    "behavior.verify_run": ("pinned_keys", "a-string", "ValueError"),
+    "edge.start_run": ("contract", "a-string", "ValueError"),
+    "edge.open_edge": ("edge", "a-string", "ValueError"),
+    "contract.sign_contract": ("key", "a-string", "ValueError"),
+    "contract.verify_contract": ("trusted_requesters", "a-string", "ValueError"),
+    "contract.verify_contracted_run": ("trusted_requesters", "a-string", "ValueError"),
+    "signals.run_report": ("trusted_requesters", "a-string", "ValueError"),
     "citation.check_citations": ("resolver", "a-string", "ValueError"),
     "delegation.parent_record_hash": ("algorithm", 123, "DelegationError"),
     "delegation.verify_delegation_link": ("parent", None, "DelegationError"),
@@ -691,6 +758,18 @@ def test_no_public_function_raises_an_undocumented_exception(name: str) -> None:
 #: `sign_bridge` legitimately accept most of it, so "most inputs raised" is a property
 #: of the function rather than evidence the call is wired up. An explicit witness is.
 REACHES: dict[str, tuple[Any, str]] = {
+    "behavior.block_digest": (float("nan"), "ValueError"),
+    "behavior.sign_block": (None, "ValueError"),
+    "behavior.verify_run": (None, "ValueError"),
+    "edge.start_run": (None, "ValueError"),
+    "edge.read_jsonl": (None, "ValueError"),
+    "edge.identifier": (None, "ValueError"),
+    "edge.load_run_file": (None, "ValueError"),
+    "edge.open_edge": (None, "ValueError"),
+    "contract.contract_digest": (float("nan"), "ValueError"),
+    "contract.sign_contract": (None, "ValueError"),
+    "contract.verify_contracted_run": (None, "ValueError"),
+    "signals.run_report": (None, "ValueError"),
     "citation.check_citations": (None, "ValueError"),
     "delegation.parent_record_hash": (None, "DelegationError"),
     "delegation.verify_delegation_link": (None, "DelegationError"),
@@ -723,8 +802,20 @@ def test_every_swept_function_has_a_witness() -> None:
     returns findings instead of raising, and its witness is the next test.
     `check_bundle` reports a bundle it cannot use as an outcome rather than raising,
     by design (spec 3.2.3: inability to check is not evidence of a defect), and its
-    witness is `test_check_bundle_reports_junk_as_an_outcome` below."""
-    assert set(REACHES) == set(CALLS) - {"validate.iter_errors", "revocation.check_bundle"}
+    witness is `test_check_bundle_reports_junk_as_an_outcome` below. `verify_contract`
+    reports a contract it cannot use as codes, like the blocks of a run; its witness is
+    `test_verify_contract_reports_junk_as_codes`."""
+    assert set(REACHES) == set(CALLS) - {
+        "validate.iter_errors", "revocation.check_bundle", "contract.verify_contract",
+    }
+
+
+@pytest.mark.parametrize("value", JUNK, ids=[repr(v)[:12] for v in JUNK])
+def test_verify_contract_reports_junk_as_codes(value: Any) -> None:
+    """The sweep reaches `verify_contract`, and junk comes back as a code."""
+    assert CALLS["contract.verify_contract"](value) == {
+        "classification": "rejected", "codes": ["contract_schema_invalid"],
+    }
 
 
 @pytest.mark.parametrize("value", JUNK, ids=[repr(v)[:12] for v in JUNK])

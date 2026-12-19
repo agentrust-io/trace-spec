@@ -61,6 +61,8 @@ BOUNDED_SCHEMAS = (
     "schema/trace-decision-receipt-experimental-v1.json",
     # Blocks are signed over their RFC 8785 form, like the token above.
     "schema/behavior-trace-block-experimental-v1.json",
+    # Task contracts are signed over their RFC 8785 form too.
+    "schema/task-contract-experimental-v1.json",
     "schema/pic-trace-bridge-v1.json",
     "schema/pic-trace-successor-v1.json",
     "schema/trace-claim.json",
@@ -79,6 +81,10 @@ BOUNDED_SCHEMAS = (
     # source under `schema/`.
     "src/agentrust_trace/schema/trace-revocation.json",
     "src/agentrust_trace/schema/trace-revocation-bundle.json",
+    # The packaged copy of schema/behavior-trace-block-experimental-v1.json.
+    "src/agentrust_trace/schema/behavior-trace-block-experimental-v1.json",
+    # The packaged copy of schema/task-contract-experimental-v1.json.
+    "src/agentrust_trace/schema/task-contract-experimental-v1.json",
 )
 UNBOUNDED_SCHEMAS = {
     "src/agentrust_trace/schema/trace-v0.1.json": (

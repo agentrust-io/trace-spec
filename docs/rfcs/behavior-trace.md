@@ -3,9 +3,9 @@
 A signed, hash-linked record of the steps of one agent run that cross an instrumented edge, written by the systems around the agent rather than by the agent itself.
 
 **Status:** Submitted as a candidate Draft Specification under `GOVERNANCE.md` ("Pre-Draft"). It has not been designated a Pre-Draft by the Project Lead, and binds nothing. Experimental wire, `behavior-trace-block/experimental-v1`.
-**Scope:** The block format, the body of each kind, the chain rules and the verifier outcomes. Signals, task contracts, action tickets and anchoring are later work and are only named here.
+**Scope:** The block format, the body of each kind, the chain rules and the verifier outcomes. Task contracts are in `docs/rfcs/task-contract.md`. Signals, action tickets and anchoring are later work and are only named here.
 **Schema:** `schema/behavior-trace-block-experimental-v1.json`.
-**Reference code:** `prototype/behavior_trace.py` (outside the installed SDK) and `verifyRun` in `trust-record-verify`. Section 6 says how the two are held to each other.
+**Reference code:** `agentrust_trace.behavior` (in the installed SDK; `prototype/behavior_trace.py` is an alias) and `verifyRun` in `trust-record-verify`. Section 6 says how the two are held to each other.
 **Vectors:** `examples/behavior-trace/`, built by `gen_vectors.py` from raw primitives, not from the reference code.
 
 ## 1. Why

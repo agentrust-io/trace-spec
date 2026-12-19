@@ -980,6 +980,15 @@ def test_the_scan_knows_every_integer_member() -> None:
         # The experimental behavior-trace block schema.
         ("seq",), ("t", "observed_at"), ("t", "duration_ms"),
         ("bytes",), ("status",), ("usage", "input_tokens"), ("usage", "output_tokens"),
+        # The experimental task-contract schema. The baseline map's values are
+        # integers keyed by tool name, so the scan names the map itself.
+        ("limits", "max_steps"), ("limits", "max_seconds"),
+        ("limits", "max_input_tokens"), ("limits", "max_output_tokens"),
+        ("baseline", "max_calls_per_tool_per_min"),
+        ("heartbeat", "every_seconds"), ("heartbeat", "every_blocks"),
+        ("heartbeat", "missed_after"),
+        ("signals", "loop_repeats"), ("signals", "failure_streak"),
+        ("signals", "budget_percents"),
     }
 
 

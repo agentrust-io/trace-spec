@@ -71,9 +71,30 @@ with codes. A bad `pinnedKeys` throws; bad blocks only ever become codes.
 Runs over 100,000 blocks throw unless you pass `{ maxBlocks }`; `null` lifts the limit.
 Bound the input's size in bytes before parsing it.
 
-It implements the same rules as `prototype/behavior_trace.py`. Section 6 of the RFC says
+It implements the same rules as `agentrust_trace.behavior`. Section 6 of the RFC says
 how the two are held to each other: the vectors in
 [`examples/behavior-trace/`](../examples/behavior-trace/) and a randomized comparison.
+
+## Task contracts (experimental)
+
+`verifyContractedRun(blocks, contract)` checks a run against the task contract it was
+started under, as [`docs/rfcs/task-contract.md`](../docs/rfcs/task-contract.md) describes:
+the requester's signature, the edge keys the contract pins, and that the run's `run_start`
+names the contract (and its manifest, if the contract names one). Pass
+`{ trustedRequesters }` to require a known requester key. `verifyContract(contract)` checks
+the contract alone. A bad contract or run only ever becomes codes.
+
+It implements the same rules as `agentrust_trace.contract`, held to it by the vectors in
+[`examples/task-contract/`](../examples/task-contract/).
+
+## Deviation signals (experimental)
+
+`runReport(blocks, contract)` verifies a run against its contract and lists the facts
+the rules in [`docs/rfcs/deviation-signals.md`](../docs/rfcs/deviation-signals.md)
+produce from it: a tool outside the contract's scope, a call off the plan, a repeated
+call, a run of failures, a budget percentage reached, a silent edge. Facts, never
+verdicts. A rejected run has no signals. It produces exactly what `agentrust_trace.signals`
+produces, held to it by the vectors in [`examples/signals/`](../examples/signals/).
 
 ## What it does not do
 
