@@ -97,6 +97,7 @@ A run has exactly one start and at most one end, both written by `wrapper`:
 - `run_start`: `wrapper`, `seq` 0, `prev` null, no `run_id`. Its digest is the `run_id` of every other block.
 - `run_end`: the one block at the end of the wrapper chain. No block may name it as a parent, since that would be activity after the end.
 - `heartbeat`: records what its edge had seen from its peers. A heartbeat may name `run_end` as a peer: that records that its edge saw the end, and is not activity.
+- What an edge states about itself goes in the `ext` of its `run_start` (the wrapper) or of its heartbeats, each value labelled `asserted` in `provenance`. `ext.attestation` names its attestation: `none` (keys made on the machine for the run, nothing attested), `software-only`, or a platform such as `tpm` or `sev-snp`. An edge may change what it states from one heartbeat to the next (a policy bundle reloaded, say). A verifier learns that the edge signed the statement, not that it is true.
 
 Blocks of other edges have no order relative to `run_end` beyond their links. A block that names `run_end` as a parent is after the end and is rejected.
 

@@ -9,7 +9,12 @@ Content (arguments, results, model requests and responses) never enters a block.
 It is committed with ``Committer``, an HMAC under a key drawn for the run: equal
 content gives equal commitments within the run, which the deviation signals
 need, while content cannot be guessed back without the key. Whoever holds the
-key and the content can show what a commitment stands for.
+key and the content can show what a commitment stands for. When the run file
+names a content file, the edge also keeps what it commits to there
+(``ContentLog``), for the run's owner; it never enters a block.
+
+An edge may state facts about itself (``ext``, such as its ``attestation``) in
+its heartbeats, and the wrapper in ``run_start``: signed, labelled ``asserted``.
 
 Errors are ValueError.
 """
@@ -44,6 +49,12 @@ COMMITMENT_KEY_BYTES = 32
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9._:/@+-]{1,256}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# The schema's ext: names, and at most this many. A string value is an
+# identifier or a commitment, and every commitment is an identifier too.
+_EXT_NAME = re.compile(r"[A-Za-z0-9._:/@+~-]{1,64}")
+_EXT_MAX = 32
+# Not following a link planted at a path the edge writes; Windows has no such flag.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 _RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
 _RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips", "content"})
@@ -214,7 +225,7 @@ class ContentLog:
             line = json.dumps({"commitment": commitment,
                                "data": base64.urlsafe_b64encode(data).decode().rstrip("=")})
             try:
-                fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW, 0o600)
                 with os.fdopen(fd, "a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
             except OSError as exc:
@@ -375,19 +386,27 @@ ATTESTATION = "attestation"
 
 
 def _ext(ext: Any) -> dict[str, Any] | None:
-    """*ext* checked early: a mapping of short names to booleans, non-negative
-    integers or strings. The schema checks each string when a block is signed."""
+    """*ext* checked by the schema's rules for ``ext``, now: so a bad statement is
+    refused where it is given, not in a heartbeat signed later on the edge's
+    timer thread. Names of up to 64 identifier characters or ``~``, at most 32;
+    each value an identifier, a commitment, a boolean or a count."""
     if ext is None:
         return None
     if not isinstance(ext, Mapping):
         raise ValueError("ext must be a mapping")
+    if len(ext) > _EXT_MAX:
+        raise ValueError(f"ext holds at most {_EXT_MAX} values")
     for name, value in ext.items():
-        if not isinstance(name, str) or not 0 < len(name) <= 64:
-            raise ValueError("ext names must be strings of 1 to 64 characters")
-        if isinstance(value, bool) or isinstance(value, str):
+        if not isinstance(name, str) or not _EXT_NAME.fullmatch(name):
+            raise ValueError("an ext name is 1 to 64 of A-Z a-z 0-9 . _ : / @ + ~ -")
+        if isinstance(value, bool):
             continue
-        if not isinstance(value, int) or not 0 <= value <= _MAX_SAFE:
-            raise ValueError(f"ext.{name} must be a boolean, a count or an identifier")
+        if isinstance(value, str):
+            if _IDENTIFIER.fullmatch(value):
+                continue
+        elif isinstance(value, int) and 0 <= value <= _MAX_SAFE:
+            continue
+        raise ValueError(f"ext.{name} must be an identifier, a commitment, a boolean or a count")
     return dict(ext) or None
 
 
@@ -536,9 +555,9 @@ class LiveEdge:
     def update_ext(self, values: Mapping[str, Any]) -> None:
         """Change what the edge states about itself from the next heartbeat on
         (such as the policy bundle after a reload). Checked as ``ext`` is."""
-        merged = _ext({**(self._ext or {}), **(_ext(values) or {})})
+        given = _ext(values) or {}
         with self._lock:
-            self._ext = merged
+            self._ext = _ext({**(self._ext or {}), **given})
 
     def beat(self) -> dict[str, Any] | None:
         """Write a heartbeat now. None once the chain has ended."""

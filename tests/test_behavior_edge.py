@@ -675,11 +675,74 @@ def test_without_ext_nothing_is_stated(tmp_path: pathlib.Path) -> None:
 
 
 def test_an_edge_cannot_state_free_text(tmp_path: pathlib.Path) -> None:
+    """Refused where it is given, not later in a heartbeat on the timer thread."""
     run = edge.load_run_file(_run_file(tmp_path))
-    live = edge.open_edge(run, "cmcp", sink=lambda _b: None, timer=False,
-                          ext={edge.ATTESTATION: "trust me, it is attested"})
+    with pytest.raises(ValueError, match="must be an identifier"):
+        edge.open_edge(run, "cmcp", sink=lambda _b: None, timer=False,
+                       ext={edge.ATTESTATION: "trust me, it is attested"})
+
+
+@pytest.mark.parametrize("ext", [
+    {"a=b": True},  # not a name the schema allows
+    {"": True},
+    {"x" * 65: True},
+    {"bad name": True},
+    {1: True},
+    {f"k{i}": True for i in range(33)},  # more than 32
+    {"v": "two words"},
+    {"v": "x" * 257},
+    {"v": -1},
+    {"v": 2**53},
+    {"v": 1.5},
+    {"v": None},
+    {"v": ["a"]},
+])
+def test_ext_is_refused_by_the_schemas_rules(tmp_path: pathlib.Path, ext: dict[Any, Any]) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
     with pytest.raises(ValueError):
-        live.beat()
+        edge.open_edge(run, "cmcp", sink=lambda _b: None, timer=False, ext=ext)
+    with pytest.raises(ValueError):
+        edge.start_run(Ed25519PrivateKey.generate(), sink=lambda _b: None, ext=ext)
+    live = edge.open_edge(run, "cmcp", sink=lambda _b: None, timer=False)
+    with pytest.raises(ValueError):
+        live.update_ext(ext)
+
+
+def test_ext_takes_what_the_schema_takes(tmp_path: pathlib.Path) -> None:
+    from agentrust_trace import behavior
+
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    ext = {"~": True, "a" * 64: 0, "id": "x" * 256, "c": "hmac-sha256:" + "0" * 64,
+           "n": 2**53 - 1, **{f"k{i}": False for i in range(27)}}
+    assert len(ext) == 32
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False, ext=ext)
+    live.beat()
+    assert blocks[0]["body"]["ext"] == ext
+    assert behavior._validator().is_valid(blocks[0])
+
+
+def test_a_refused_update_leaves_what_the_edge_states(tmp_path: pathlib.Path) -> None:
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False,
+                          ext={edge.ATTESTATION: "none"})
+    with pytest.raises(ValueError):
+        live.update_ext({"policy_bundle": "not an identifier"})
+    with pytest.raises(ValueError, match="mapping"):
+        live.update_ext([("policy_bundle", "x")])  # type: ignore[arg-type]
+    live.beat()
+    assert blocks[0]["body"]["ext"] == {"attestation": "none"}
+
+
+def test_content_is_not_kept_through_a_planted_link(tmp_path: pathlib.Path, caplog: Any) -> None:
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("")
+    link = tmp_path / "c.jsonl"
+    link.symlink_to(target)
+    edge.ContentLog(link).keep("hmac-sha256:" + "a" * 64, b"secret")
+    assert target.read_text() == ""
+    assert "could not keep content" in caplog.text
 
 
 def test_what_an_edge_states_can_change_from_the_next_heartbeat(tmp_path: pathlib.Path) -> None:
