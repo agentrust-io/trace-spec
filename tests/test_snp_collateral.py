@@ -80,7 +80,15 @@ def test_floor_and_os_mitigation_are_each_causal():
     # Firmware floor met; a version 3 report cannot prove the OS half of SB-3016.
     assert (result["status"], result["reasons"]) == ("contraindicated", ["os_mitigation_unproven"])
     accepted = dataclasses.replace(pol, accept_unproven_os_mitigation=True)
-    assert s.appraise_collateral(milan, accepted, now=NOW)["status"] == "warning"
+    accepted_result = s.appraise_collateral(milan, accepted, now=NOW)
+    assert (accepted_result["status"], accepted_result["reasons"]) == (
+        "warning", ["os_mitigation_unproven"]
+    )
+    assert accepted_result["os_mitigation"] == result["os_mitigation"] == "unproven_report_version"
+    # The policy changes acceptance, not the evidence or the reason it is limited.
+    assert {key: value for key, value in accepted_result.items() if key != "status"} == {
+        key: value for key, value in result.items() if key != "status"
+    }
     firmware_only = dataclasses.replace(lowered, os_mitigation_bit=None)
     result = s.appraise_collateral(milan, policy(floors={"Milan": firmware_only}), now=NOW)
     assert (result["status"], result["reasons"]) == ("affirming", [])
