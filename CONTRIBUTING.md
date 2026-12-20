@@ -13,9 +13,10 @@ Install the development dependencies and run the suite from the repository root:
 ```bash
 pip install -e ".[dev]"
 pytest
-ruff check src tests scripts
+ruff check src tests scripts tools
 python tools/check_dashes.py
 mypy src/agentrust_trace
+mypy tools/stack_order.py
 ```
 
 Pytest is configured to import `src/agentrust_trace` from the checkout. A stale
@@ -161,16 +162,20 @@ against the same base branch, unless that one's head commit is on the base
 branch already, and names the one to merge first. It also fails a pull
 request that shares commits the base branch lacks with an open one of a
 lower number when neither carries the other's head commit. That is what a
-stack looks like after the one below is pushed to, amended or rebased: a
-commit that is amended, rebased or cherry-picked counts as the same commit
-while its author email, author date and subject are unchanged, unless the
-base branch has a copy of it already. The commits cannot
-say which of the two is below, so the check takes the lower number to be
-below. It passes a draft, because a draft cannot be merged, and says what
-the draft carries. It compares commits and not changes: a branch that
-carries another pull request's changes in commits with another author
-email, author date or subject, as a squash makes them, is not seen as above
-it.
+stack looks like after the one below is pushed to, amended or rebased. The
+commits cannot say which of the two is below, so the check takes the lower
+number to be below and fails only the higher. A commit that is amended,
+rebased or cherry-picked counts as the same commit while its author email,
+subject and author date, to the second and whatever its time zone, are
+unchanged, unless the base branch has a copy of it already. So two commits
+with the same author email, author date to the second and subject count as
+one even where their changes differ: two pull requests with such commits are
+read as sharing one, as above, and such a commit on the base branch makes
+one they share look as if it had landed. It passes a draft, because a draft
+cannot be merged, and says what the draft carries. It compares commits and
+not changes: a branch that carries another pull request's changes in commits
+with another author email, author date or subject, as a squash makes them,
+is not seen as above it.
 
 If you send work this way:
 
@@ -203,7 +208,19 @@ ready or made a draft, and when someone re-runs the job. Nothing else runs
 it: not the pull request below merging, and not a change to any other pull
 request. Each run reads the open pull requests and the base branch as they
 then are, so a pull request keeps its last result until the next of those
-events or a re-run of the job.
+events or a re-run of the job. GitHub can hold the run on a pull request from a
+first-time contributor, or from any outside contributor if the repository is set
+so, until someone with write access approves it, as it can the run of any
+workflow here that runs on `pull_request`; until then the pull request has no
+result.
+
+Whether a failing check stops a merge is set by the ruleset on `main`, which no
+file here lists. This lists the checks a merge into `main` waits for:
+
+```bash
+gh api repos/agentrust-io/trace-spec/rules/branches/main \
+  --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+```
 
 ## Using AI to contribute
 

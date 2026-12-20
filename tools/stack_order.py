@@ -12,7 +12,8 @@ This tool reads a list of open pull requests and a clone that holds their head
 commits, and compares pull requests against the same base branch. A pull
 request is above another when it carries the other's head commit and that head
 commit is not yet in the base branch. It names the ones below, lowest first, and
-says which one to merge first.
+says which one to merge first, and that it has to be marked ready first if it is
+a draft.
 
 A push to the lower one moves its head, and the upper one then carries only the
 lower one's earlier commits, or after an amend or a rebase only copies of them.
@@ -32,14 +33,26 @@ other.
 
 The list is the pages of ``GET /repos/OWNER/REPO/pulls?state=open`` joined into
 one, or any JSON list of objects with ``number``, ``head.sha`` and ``base.ref``;
-``state`` and ``draft`` are read when present. ``--fetched`` takes the head
+``state`` and ``draft`` are read when present and not null, and a row without
+them is an open pull request that is not a draft. ``--fetched`` takes the head
 commits from refs in the clone instead, where they are there, since the list can
 lag behind a push, and ``--event-head`` and ``--event-draft`` say what the event
 that started the run gives for the one asked about. The head commits have to be
 in the clone: fetch ``refs/pull/N/head`` first. With ``--only`` that is the head
 commit of every pull request against the same base branch as the one asked
 about, and without it every head commit in the list. A head commit that is
-missing is an error and not a pass, since the tool cannot then tell.
+missing is an error and not a pass, since the tool cannot then tell. So is a row
+whose state is other than open, closed or null, and an open row whose number is
+not an integer, whose head.sha is not 40 hexadecimal digits, whose base.ref is not
+a string, or whose draft is other than true, false or null; a closed row is left
+out unread. So is a shallow clone,
+and a git that does not say whether the clone is shallow: there the base branch's
+history stops at the shallow boundary, so a commit the base branch has can look
+like one it lacks, and either rule can fail a pull request that is in no stack. A
+replace ref or a grafts file can cut the history the same way, and git does not
+call that shallow, so the tool reads the history without them, and without the
+lines log.showSignature puts in the log for a signed commit. Commit ids are read
+in lower case, so that one commit given in two cases is one.
 
 The tool reads the repository and writes nothing. Exit 0: the pull request is
 above no open one and shares no commits as above, or is a draft. Exit 1: it is
@@ -55,6 +68,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -63,15 +78,37 @@ from typing import Any
 Pull = dict[str, Any]
 
 
+# A commit id as the API gives one: 40 hexadecimal digits, which git reads in either case.
+_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
 class CannotTell(Exception):
     """The inputs do not let the tool answer."""
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # git writes commit messages in i18n.logOutputEncoding, UTF-8 unless it is set, whatever the
+    # locale, and a message can hold bytes that are not UTF-8: surrogateescape reads every byte,
+    # the same way under any locale. The
+    # output is read as bytes and decoded here, since a pipe in text mode turns "\r" and "\r\n"
+    # into "\n", and a subject can hold "\r".
+    # Replace refs and a grafts file are left out: either can cut the base branch's history
+    # as a shallow clone does, and git does not call that shallow. log.showSignature is off:
+    # it puts gpg's lines for each signed commit in the log, and one key's lines are alike.
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        done = subprocess.run(
+            ["git", "-c", "advice.graftFileDeprecated=false", "-c", "log.showSignature=false",
+             "-C", str(repo), *args],
+            capture_output=True,
+            env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull},
+        )
     except OSError as error:
         raise CannotTell(f"git could not be run: {error}") from error
+    return subprocess.CompletedProcess(
+        done.args,
+        done.returncode,
+        done.stdout.decode("utf-8", "surrogateescape"),
+        done.stderr.decode("utf-8", "surrogateescape"),
+    )
 
 
 def _present(repo: Path, sha: str) -> bool:
@@ -100,7 +137,9 @@ def _authored(repo: Path, head: str, base: str) -> set[str]:
     done = _git(repo, "log", "--format=%ae%x00%at%x00%s", f"{base}..{head}")
     if done.returncode != 0:
         raise CannotTell(f"git log failed for {base}..{head}: {done.stderr.strip()}")
-    return {line for line in done.stdout.splitlines() if line}
+    # One commit to a line, and a line ends at "\n" alone: str.splitlines would also end one at a
+    # character such as U+2028 or \x1c inside a subject.
+    return {line for line in done.stdout.split("\n") if line}
 
 
 def _share_beyond(repo: Path, one: str, other: str, base: str) -> bool:
@@ -113,7 +152,7 @@ def _share_beyond(repo: Path, one: str, other: str, base: str) -> bool:
     done = _git(repo, "log", "--format=%ae%x00%at%x00%s", base)
     if done.returncode != 0:
         raise CannotTell(f"git log failed for {base}: {done.stderr.strip()}")
-    return bool(shared - set(done.stdout.splitlines()))
+    return bool(shared - set(done.stdout.split("\n")))
 
 
 def _check(repo: Path, pulls: list[Pull], bases: dict[str, str]) -> None:
@@ -220,8 +259,58 @@ def first(repo: Path, pulls: list[Pull], candidates: list[int]) -> int:
     return int(min(bottom or pool, key=lambda pull: pull["number"])["number"])
 
 
-def _lines(pull: Pull, under: list[int], aside: list[int], lowest: int) -> tuple[bool, list[str]]:
-    """Whether *pull* fails, and the line that says why or why not."""
+def _open(item: dict[str, Any]) -> bool:
+    """Whether a row of the list is an open pull request. A state that is null is read as one
+    that is not there, which is open; one that is neither open nor closed, such as "OPEN", is
+    an error, since reading it as closed would leave the row out and pass the one above it."""
+    state = item.get("state")
+    if state is not None and state not in ("open", "closed"):
+        raise CannotTell(
+            "a pull request in the list has a state that is neither open nor closed: "
+            f"number {item.get('number')!r}, state {state!r}"
+        )
+    return state != "closed"
+
+
+def _row(item: dict[str, Any]) -> Pull:
+    """A pull request of the list, its fields checked and not coerced: a draft of "false" read
+    as true would pass a ready pull request, and a number the list gives as a string or a float
+    is not the pull request's number. A draft that is null is read as one that is not there.
+    The message names the field."""
+    number, draft = item.get("number"), item.get("draft")
+    head, base = item.get("head"), item.get("base")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    ref = base.get("ref") if isinstance(base, dict) else None
+    if type(number) is not int:
+        problem = "a number that is not an integer"
+    elif not isinstance(sha, str):
+        problem = "no head.sha string"
+    elif not _SHA.fullmatch(sha):
+        problem = "a head.sha that is not 40 hexadecimal digits"
+    elif not isinstance(ref, str):
+        problem = "no base.ref string"
+    elif draft is not None and type(draft) is not bool:
+        problem = "a draft other than true, false or null"
+    else:
+        # In lower case, as the API gives it, so that the same commit compares equal.
+        return {
+            "number": number,
+            "head": {"sha": sha.lower()},
+            "base": {"ref": ref},
+            "draft": bool(draft),
+        }
+    raise CannotTell(
+        f"a pull request in the list has {problem}: number {number!r}, head.sha {sha!r}, "
+        f"base.ref {ref!r}, draft {draft!r}"
+    )
+
+
+def _lines(
+    pull: Pull, under: list[int], aside: list[int], lowest: int, lowest_draft: bool = False
+) -> tuple[bool, list[str]]:
+    """Whether *pull* fails, and the line that says why or why not. *lowest* is the one to
+    merge first, and *lowest_draft* whether it is a draft, which has to be marked ready
+    before it can be merged."""
     number = pull["number"]
     if not under and not aside:
         return False, [f"#{number} is above no open pull request."]
@@ -238,11 +327,11 @@ def _lines(pull: Pull, under: list[int], aside: list[int], lowest: int) -> tuple
         who = "It also" if under else f"#{number}"
         said.append(f"{who} shares commits with {names}, still open, without carrying {whose}, "
                     "and the check takes the lower number to be below.")
+    merge = f"Mark #{lowest} ready and merge it first" if lowest_draft else f"Merge #{lowest} first"
     if pull.get("draft"):
-        said.append("It is a draft, which cannot be merged, so nothing is stopped. "
-                    f"Merge #{lowest} first.")
+        said.append(f"It is a draft, which cannot be merged, so nothing is stopped. {merge}.")
         return False, [" ".join(said)]
-    said.append(f"Merge #{lowest} first, or make #{number} a draft until then.")
+    said.append(f"{merge}, or make #{number} a draft until then.")
     if aside:
         said.append("To bring it up to date, rebase it on the head commit of the one below, or "
                     "on the base branch if both were built on a pull request that has since "
@@ -278,21 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             raise CannotTell(f"cannot read the list of pull requests: {error}") from error
         if not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
             raise CannotTell("the list of pull requests is not a JSON list of objects")
-        try:
-            pulls: list[Pull] = [
-                {
-                    "number": int(item["number"]),
-                    "head": {"sha": str(item["head"]["sha"])},
-                    "base": {"ref": str(item["base"]["ref"])},
-                    "draft": bool(item.get("draft")),
-                }
-                for item in listed
-                if item.get("state") in (None, "open")
-            ]
-        except (KeyError, TypeError, ValueError) as error:
-            raise CannotTell(
-                f"a pull request in the list lacks number, head.sha or base.ref: {error!r}"
-            ) from error
+        pulls: list[Pull] = [_row(item) for item in listed if _open(item)]
         bases = {}
         for item in args.base:
             branch, separator, sha = item.rpartition("=")
@@ -303,6 +378,22 @@ def main(argv: list[str] | None = None) -> int:
             raise CannotTell("--event-head and --event-draft are read only with --only")
         if _git(args.repo, "rev-parse", "--git-dir").returncode != 0:
             raise CannotTell(f"{args.repo} is not a git repository")
+        shallow = _git(args.repo, "rev-parse", "--is-shallow-repository")
+        if shallow.returncode != 0:
+            raise CannotTell(
+                f"git rev-parse --is-shallow-repository failed for {args.repo}: "
+                f"{shallow.stderr.strip()}"
+            )
+        if shallow.stdout.strip() not in ("true", "false"):
+            raise CannotTell(
+                f"git does not say whether {args.repo} is a shallow clone, as git 2.15 and later "
+                f"do: {shallow.stdout.strip()!r}"
+            )
+        if shallow.stdout.strip() == "true":
+            raise CannotTell(
+                f"{args.repo} is a shallow clone, where a commit the base branch has can look "
+                "like one it lacks; fetch its whole history (git fetch --unshallow)"
+            )
         if args.fetched:
             for pull in pulls:
                 ref = f"{args.fetched}/{pull['number']}^{{commit}}"
@@ -317,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
                 # The list can lag behind the event that marked it ready.
                 chosen[0]["draft"] = False
             if args.event_head:
-                chosen[0]["head"]["sha"] = args.event_head
+                chosen[0]["head"]["sha"] = args.event_head.lower()
             # Only the pull requests against the same base can be below it.
             pulls = [pull for pull in pulls if pull["base"]["ref"] == chosen[0]["base"]["ref"]]
         stacks = below(args.repo, pulls, bases, args.only)
@@ -331,12 +422,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{'::error::' if args.annotate else ''}Stack order cannot tell: {error}")
         return 2
 
+    drafts = {pull["number"]: bool(pull.get("draft")) for pull in pulls}
     failed = 0
     for pull in sorted(pulls, key=lambda pull: pull["number"]):
         if args.only is not None and pull["number"] != args.only:
             continue
         n = pull["number"]
-        fails, lines = _lines(pull, stacks[n], shares[n], firsts.get(n, 0))
+        lowest = firsts.get(n, 0)
+        fails, lines = _lines(pull, stacks[n], shares[n], lowest, drafts.get(lowest, False))
         failed += fails
         for line in lines:
             print(f"{'::error::' if fails and args.annotate else ''}{line}")
@@ -349,4 +442,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A line that names a branch or state of the list in letters the locale cannot write is
+    # printed with escapes, not left to end the run in a traceback.
+    sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
     sys.exit(main())
