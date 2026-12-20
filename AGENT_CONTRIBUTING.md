@@ -50,6 +50,16 @@ Read these before the first line of the change.
   `requirements/dev.txt`, and `conformance-package.yml` builds the
   conformance package on a change under `conformance/` and runs the built
   command once per distribution on one vector.
+- `.github/workflows/stack-order.yml`, which has no path filter. When a pull
+  request is opened, pushed to, reopened, marked ready or made a draft, it fails
+  the pull request if it is not a draft and either carries the head commit of
+  another open pull request against the same base branch, one that is not its
+  own head and that the base branch does not have yet, or shares commits with an
+  open one of a lower number against that branch, commits matched by author
+  email, author date and subject and not on the base branch, while neither
+  carries the other's head commit. Before you send work as more than one pull
+  request, read
+  [Pull requests that build on one another](CONTRIBUTING.md#pull-requests-that-build-on-one-another).
 - `CONTRIBUTING.md` installs with `pip install -e ".[dev]"`, which resolves
   the dependencies afresh. CI installs from the hash-pinned lock, and a
   number you will quote is measured on CI's install:

@@ -1,12 +1,18 @@
 """Experimental SEV-SNP platform collateral appraisal: TCB floors, revocation, product.
 
 Runs after azure_execution_binding.authenticate_ak has authenticated the report
-(AMD root, VCEK, report signature, debug bit, VMPL). This module enforces what
-that chain alone does not: the VCEK's certified TCB equals the signed reported
-TCB, the chip and CPUID agree with the certifying product line, the reported
-TCB meets the relying party's published floors, the ASK is not on AMD's current
-ARK-signed CRL, and a mitigation that also needs a guest OS change is proved by
-the report's mitigation vector or reported as unproved.
+(AMD root, VCEK, report signature, debug bit, VMPL). It does not check the
+report's signature, the debug bit or the VMPL again, and it checks no
+certificate's validity period. It does check the chain's names and signatures
+again, against the ARK its policy pins for the product: the VCEK's issuer is
+the ASK's subject and the ASK signed it, and the ASK's issuer is that ARK's
+subject and that ARK signed it. Beyond the chain it enforces what the chain
+alone does not: the VCEK's certified TCB equals the signed reported TCB, the
+report's chip is the one the VCEK certifies, the CPUID in a report of version
+3 or later is the certifying product line's, the reported TCB meets the
+relying party's published floors, the ASK is not on AMD's current ARK-signed
+CRL, and a mitigation that also needs a guest OS change is proved by the
+report's mitigation vector or reported as unproved.
 
 AMD publishes no VCEK leaf revocation list: a VCEK is superseded through TCB
 floors, which is why the floor check is the leaf-level control.
@@ -20,7 +26,7 @@ from datetime import datetime
 from typing import Any
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509.oid import NameOID, ObjectIdentifier
 
@@ -105,9 +111,7 @@ class CollateralPolicy:
             raise CollateralDenied("policy_crls")
         if type(self.accept_unproven_os_mitigation) is not bool:
             raise CollateralDenied("policy_os_mitigation")
-        if not isinstance(self.limits, list) or any(
-            not isinstance(x, str) for x in self.limits
-        ):
+        if not isinstance(self.limits, list) or any(not isinstance(x, str) for x in self.limits):
             raise CollateralDenied("policy_limits")
 
 
@@ -138,9 +142,30 @@ def _cn(name: x509.Name) -> str:
     return str(values[0].value)
 
 
-def _verify_signed_by(cert_or_crl: Any, issuer: x509.Certificate) -> bool:
-    key = issuer.public_key()
+def _name(holder: Any, which: str, reason: str) -> x509.Name:
+    """A certificate's or a CRL's issuer or subject; one the library cannot read is denied.
+
+    The library reads a name when it is asked for, not when the certificate or the CRL loads.
+    Its releases from 42 to 49 raise KeyError then, for a value tagged INTEGER as for most other
+    tags.
+    """
     try:
+        name: x509.Name = getattr(holder, which)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise CollateralDenied(reason) from exc
+    return name
+
+
+def _verify_signed_by(cert_or_crl: Any, issuer: x509.Certificate) -> bool:
+    """True only when the issuer's key verifies the signature, never for one it cannot check."""
+    try:
+        key = issuer.public_key()
+        # Both branches below verify with the signature's hash. An algorithm the library maps to
+        # none, Ed25519 and Ed448 among them, is one neither can verify. A key, an algorithm or a
+        # parameter the library cannot read raises, and so does verifying an RSASSA-PSS signature
+        # under an RSA key too small for its digest.
+        if cert_or_crl.signature_hash_algorithm is None:
+            return False
         if isinstance(key, rsa.RSAPublicKey):
             params = cert_or_crl.signature_algorithm_parameters
             key.verify(
@@ -161,7 +186,7 @@ def _verify_signed_by(cert_or_crl: Any, issuer: x509.Certificate) -> bool:
             )
         else:
             return False
-    except InvalidSignature:
+    except (InvalidSignature, UnsupportedAlgorithm, ValueError):
         return False
     return True
 
@@ -177,11 +202,7 @@ def appraise_collateral(
     """
     if not isinstance(policy, CollateralPolicy):
         raise CollateralDenied("policy_inputs")
-    if (
-        not isinstance(now, datetime)
-        or now.tzinfo is None
-        or now.tzinfo.utcoffset(now) is None
-    ):
+    if not isinstance(now, datetime) or now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
         raise CollateralDenied("clock_or_age")
     if (
         not isinstance(packet, dict)
@@ -196,27 +217,36 @@ def appraise_collateral(
     from wcm.snp import extract_snp_report_from_hcl  # type: ignore[import-not-found]
 
     try:
-        report = extract_snp_report_from_hcl(base64.b64decode(packet["hcl_b64"], validate=True))
+        hcl_raw = base64.b64decode(packet["hcl_b64"], validate=True)
+        if base64.b64encode(hcl_raw).decode("ascii") != packet["hcl_b64"]:
+            raise ValueError("non-canonical hcl_b64")
+        report = extract_snp_report_from_hcl(hcl_raw)
         vcek = load_pem_certificate(packet["vcek_pem"].encode(), allow_non_positive_serial=True)
         asks = [load_pem_certificate(p.encode()) for p in packet["intermediates_pem"]]
-    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+    except (KeyError, ValueError, TypeError, AttributeError, x509.InvalidVersion) as exc:
         raise CollateralDenied("platform_evidence_format") from exc
     if len(report) < _CURRENT_MIT + 8 or len(asks) != 1:
         raise CollateralDenied("platform_evidence_format")
     ask = asks[0]
     version = int.from_bytes(report[_VERSION : _VERSION + 4], "little")
+    if version < 2:
+        raise CollateralDenied("platform_evidence_format")
 
-    # Product line: VCEK issuer, ASK subject and issuer, pinned ARK and CPUID must agree.
-    issuer = _cn(vcek.issuer)
+    # Product line: VCEK issuer, ASK subject and issuer and the pinned ARK must agree, and from
+    # report version 3 the CPUID as well.
+    # Each name is read through _name first; a plain read below repeats one that has succeeded.
+    issuer = _cn(_name(vcek, "issuer", "platform_evidence_format"))
     if not issuer.startswith("SEV-") or issuer[4:] not in PRODUCTS:
         raise CollateralDenied("vcek_product")
     product = issuer[4:]
     ark = policy.arks.get(product)
     if (
         ark is None
-        or _cn(ask.subject) != issuer
-        or _cn(ask.issuer) != "ARK-" + product
-        or ask.issuer != ark.subject
+        or _cn(_name(ask, "subject", "platform_evidence_format")) != issuer
+        or vcek.issuer != ask.subject
+        or not _verify_signed_by(vcek, ask)
+        or _cn(_name(ask, "issuer", "platform_evidence_format")) != "ARK-" + product
+        or ask.issuer != _name(ark, "subject", "product_chain")
         or not _verify_signed_by(ask, ark)
     ):
         raise CollateralDenied("product_chain")
@@ -249,13 +279,25 @@ def appraise_collateral(
         raise CollateralDenied("crl_missing")
     try:
         crl = x509.load_der_x509_crl(der)
-    except ValueError as exc:
+    except (ValueError, x509.InvalidVersion) as exc:
         raise CollateralDenied("crl_format") from exc
-    if crl.issuer != ark.subject or not _verify_signed_by(crl, ark):
+    if _name(crl, "issuer", "crl_format") != ark.subject or not _verify_signed_by(crl, ark):
         raise CollateralDenied("crl_signature")
-    if crl.next_update_utc is None or not crl.last_update_utc <= now < crl.next_update_utc:
+    try:
+        current = crl.next_update_utc is not None and (
+            crl.last_update_utc <= now < crl.next_update_utc
+        )
+    except ValueError as exc:
+        # The library loads an update time in year 0000 and cannot give it.
+        raise CollateralDenied("crl_format") from exc
+    if not current:
         raise CollateralDenied("crl_stale")
-    if crl.get_revoked_certificate_by_serial_number(ask.serial_number) is not None:
+    try:
+        revoked = crl.get_revoked_certificate_by_serial_number(ask.serial_number)
+    except ValueError as exc:
+        # The library looks up no negative serial number.
+        raise CollateralDenied("platform_evidence_format") from exc
+    if revoked is not None:
         raise CollateralDenied("ask_revoked")
 
     reasons = [
@@ -318,10 +360,16 @@ def tcb_component(
     """TRACE runtime component for the appraised platform, including a negative verdict."""
     from .verifier_token import Component, EvidenceRef, canonical_digest
 
-    if type(now) is not int or now < 0 or type(max_age) is not int or not 1 <= max_age <= 86400:
+    if (
+        type(now) is not int
+        or type(max_age) is not int
+        or not 1 <= max_age <= 86400
+        or not 1 <= now <= 9_007_199_254_740_991 - max_age
+    ):
         raise CollateralDenied("clock_or_age")
     if (
         not isinstance(appraisal, dict)
+        or appraisal.get("profile") != PROFILE
         or not isinstance(appraisal.get("status"), str)
         or not isinstance(appraisal.get("reasons"), list)
         or any(not isinstance(r, str) for r in appraisal["reasons"])

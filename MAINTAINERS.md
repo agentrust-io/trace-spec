@@ -25,6 +25,7 @@ Louie's appointment was [announced by the Project Lead](https://github.com/orgs/
 |---|---|---|
 | Alex Chernysh | [@chernistry](https://github.com/chernistry) | 2026-10-15, [accepted](https://github.com/agentrust-io/.github/issues/60#issuecomment-6186352539) |
 | Val Rukhaylo | [@altrudev](https://github.com/altrudev) | 2026-10-15, [accepted](https://github.com/agentrust-io/.github/issues/60#issuecomment-6188941788) |
+| Raghuvar Karthik Durga | [@drk-ram](https://github.com/drk-ram) | 2026-12-02, [confirmed](https://github.com/agentrust-io/trace-spec/issues/640) |
 
 ## How to become a maintainer
 

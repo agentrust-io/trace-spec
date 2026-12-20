@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`TR-ENV-006`: every unconditionally required field must be present with its type
+  (Level 0).** Records missing `model`, `runtime`, `data_class` or `build_provenance`,
+  or a field one of them requires, or with any of these null or of the wrong type,
+  passed Level 0 because no Level 0 check required them (trace-spec #675, by rajnisht7).
 - `expected_policy_hash` runner input and `--expected-policy-hash` on `verify` and
   `report`: verifier context for TR-POL-003, which then fails a record declaring any
   policy other than the expected one, even when its `bundle_hash` matches the bundle
@@ -17,6 +21,23 @@
 
 ### Changed
 
+- **Breaking: Level 0 now rejects unsigned plain TRACE records (trace-spec #668).**
+  TR-SIG-005 still reports a missing signature as `UNVERIFIED`, but the
+  conformance policy counts it as a failure from Level 0. A record that
+  previously passed Level 0 without a signature now fails verification and
+  `report --fail-under 0`. Producers must sign the claim with a verifiable key
+  before seeking any conformance level. The unsigned examples and historical
+  schema-valid vectors remain useful for inspecting claim shape, but they no
+  longer demonstrate a passing Level 0 verdict.
+- **Fixed (trace-spec #648).** `trace_tests.loader.loads_strict` now rejects
+  non-standard JSON constants (`NaN`, `Infinity`, `-Infinity`) and non-`bytes` inputs
+  with `LoadError`, and `trace_tests.report.record_digest` and `build` reject non-`dict`
+  records and invalid `results_by_level` mappings with `ValueError`
+  (trace-spec #653, by drk-ram).
+- **Conformance (`trace_tests.runner`):** require exact `int` `level` in `run()` and
+  validate `record`, `fmt`, `max_age_seconds`, `expected_nonce`, `receipt`, `entry`, and
+  `policy_resolver` at `run()` and `_run_levels()` entry
+  (trace-spec #626, trace-spec #631, by drk-ram).
 - **Breaking: TR-ANC-002 requires the registry entry (trace-spec#464).** `--entry`
   takes one Anchor Format §4 line, and `run()` and `tr_anc.check()` take `entry`.
   The receipt's `merkle_root` and `leaf_count` must equal the entry's; with no entry,

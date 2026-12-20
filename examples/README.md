@@ -1,21 +1,24 @@
-# TRACE v0.2 example Trust Records
+# TRACE v0.2 claim examples
 
-Each file in this directory is a canonical TRACE v0.2 Trust Record that validates
-as-is against `schema/trace-claim.json` (no preprocessing, no comment stripping).
+Each top-level JSON file in this directory is a TRACE v0.2 claim-shape example that
+validates as-is against `schema/trace-claim.json` (no preprocessing, no comment
+stripping). These five files are unsigned and do not pass conformance at any level.
 
-These records are unsigned, so they are **Level 0** artifacts: they show the record
-shape and the claim set, not a cryptographically verifiable record. Check them with
+To see the Level 0 failure on an archived example, run:
 
 ```bash
-pip install agentrust-trace-tests
-trace-tests verify --record examples/amd-sev-snp.json --level 0
+python -m pip install ./conformance
+trace-tests verify --record examples/amd-sev-snp.json --level 0 --max-age 2147483647
 ```
 
-At `--level 1` and above every one of them fails `TR-SIG-005` by design, because
-Level 1 requires a signature and `TR-SIG` fails closed. Signed records are produced
-by cmcp at runtime; see [docs/quickstart.md](../docs/quickstart.md) to sign your own.
-`TR-ENV-002` also enforces a 24-hour maximum record age, so pass `--max-age` when
-checking any archived record, including these.
+The command exits 1: `TR-SIG-005` reports the missing signature as `UNVERIFIED`,
+and the Level 0 verdict is `FAIL`. These examples show the claim fields, not
+cryptographically verifiable Trust Records. Use `agentrust_trace.sign_record()`
+with a signing key to produce a signed record; see
+[docs/quickstart.md](../docs/quickstart.md). The verifier also checks every other
+requirement for the requested level. `TR-ENV-002` enforces a 24-hour maximum
+record age by default, so an archived example needs an explicit `--max-age` to
+isolate its signature result.
 
 - `intel-tdx.json`: Intel TDX example.
 - `amd-sev-snp.json`: AMD SEV-SNP example.
@@ -28,11 +31,14 @@ checking any archived record, including these.
 - `action-receipts/`: informative fixture shapes for action-level receipt
   verification. These are not TRACE Trust Records and are not validated against
   `schema/trace-claim.json`.
-- `build-provenance-depth/`: seven vectors that separate the three depths a verifier can
+- `build-provenance-depth/`: fourteen vectors that separate the three depths a verifier can
   stop at when checking `build_provenance`, including an accepting control. Separating
   vectors introduce a rejection or a named depth downgrade, so the stopping point is
   visible in the complete appraisal. The explicit-empty-list fixture pairs with the
-  control to catch a missing-key-only check. Informative: not Trust Records, not
+  control to catch a missing-key-only check. `08` to `13` vary where a defective
+  dependency sits in a list of three and how many there are, so a verifier that skips one
+  of the three positions or inputs, or stops at its first finding, is told apart. `14`
+  repeats `05` under a context that trusts its issuer. Informative: not Trust Records, not
   validated against `schema/trace-claim.json`. See that directory's README.
 - `reproducibility-claim/`: 21 signed Trust Records that pin the shape rules spec
   section 3.1.4 states for the `reproducibility` claim and its `appraisal.re_execution`
@@ -56,6 +62,10 @@ checking any archived record, including these.
   verifies; a fractional value and a value past the safe-integer range are each rejected
   in two spellings. Each file is a test-vector envelope with the record under `record`.
   See that directory's README, which also counts the published records the rule changes.
+- [`wcm-renewal-decision/`](wcm-renewal-decision/README.md) shows how an
+  `authorized-intent` reference points to a historical WCM renewal decision.
+  The example includes a `references` fragment and an offline check of the
+  decision's digests and signature.
 - `condition-appraisal/`: five signed Trust Records, each citing an independent check's
   finding through a `references` entry with `rel: "condition-appraisal"`, against an
   appraisal store committed beside them: verified, altered after issue, a fail that

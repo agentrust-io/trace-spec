@@ -1,0 +1,86 @@
+{
+  "kind": "wcm-renewal/v1",
+  "algorithm": "Ed25519",
+  "renewed": true,
+  "weights_hash": "sha256:ccdd79d791d0caed02a41cad73432f3e90841396b909954f8218f12ef28d2951",
+  "manifest_hash": "sha256:469be1d22abe4e09229406363e885c668c602cedac020d1a94d87aa0bd3d5ae7",
+  "challenge_nonce_hash": "sha256:38bd39d7414522fa22da023f21132e0b3dde6e64ef2e09d7af3574db102822e0",
+  "evidence_hash": "sha256:15acb7d952be5716735d38233565e4d21ced455f1f0725ac621df75fd0ceee93",
+  "issued_at": "2026-11-29T14:03:03.347827Z",
+  "expires_at": "2026-11-29T14:04:03.347827Z",
+  "evidence_expires_at": null,
+  "checks": [
+    {
+      "name": "nonce_fresh",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "manifest_authorized",
+      "passed": true,
+      "detail": "exact manifest identity is pinned"
+    },
+    {
+      "name": "channel_binding",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "cpu_platform_allowed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "assurance_tier",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "serving_image",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "gpu",
+      "passed": true,
+      "detail": "no GPU measurement required"
+    },
+    {
+      "name": "memory_fingerprint",
+      "passed": true,
+      "detail": "not required"
+    },
+    {
+      "name": "platform_integrity",
+      "passed": true,
+      "detail": "not required"
+    },
+    {
+      "name": "platform_instance_allowed",
+      "passed": true,
+      "detail": "not required"
+    },
+    {
+      "name": "attestation_revocation",
+      "passed": true,
+      "detail": "not required"
+    },
+    {
+      "name": "cpu_quote_verified",
+      "passed": true,
+      "detail": "Intel QVL OK; current collateral; WCM nonce/recipient binding and pinned TD boot measurements verified; application immutability not established"
+    },
+    {
+      "name": "gpu_report_verified",
+      "passed": true,
+      "detail": "no GPU report present"
+    },
+    {
+      "name": "key_available",
+      "passed": true,
+      "detail": null
+    }
+  ],
+  "public_key_b64url": "NcjTsnKSPeblj4_tJafxh5_UK-qmI60x6mco9y3dsww",
+  "signature_b64url": "mmX2lUVYuMcHxcXreU-EJcgzKo_tcaiLg5gm4j-8MLVts9Mxz5WvoXhFnT4O5WYuBZ9mD7uHEB8orjnq6iBOBg"
+}

@@ -337,7 +337,15 @@ def test_verification_result_is_immutable() -> None:
 # ---- the packaged schemas ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["trace-revocation.json", "trace-revocation-bundle.json"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "trace-revocation.json",
+        "trace-revocation-bundle.json",
+        "behavior-trace-block-experimental-v1.json",
+        "task-contract-experimental-v1.json",
+    ],
+)
 def test_packaged_revocation_schema_is_byte_identical_to_its_source(name: str) -> None:
     source = (ROOT / "schema" / name).read_bytes()
     packaged = (ROOT / "src" / "agentrust_trace" / "schema" / name).read_bytes()

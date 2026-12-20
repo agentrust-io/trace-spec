@@ -26,8 +26,9 @@ filename is the first one that says something: a rejection, or a recorded depth 
 than the one it attempted. Either way a verifier's stopping point is observable from its
 own output, which is the property the set exists for.
 
-The one vector that rejects nowhere is `01-all-depths-accept`. Without it, the set is
-satisfiable by a verifier that rejects unconditionally, and the separations mean nothing.
+Two vectors have nothing wrong with them: `01-all-depths-accept`, and `14`, which is `05`
+under a context that trusts its issuer. They are the only ones that ask a verifier to
+complete `transitive` and report nothing.
 
 Scope. Every vector assumes signature verification already succeeded: a bad signature
 rejects at every depth, so it cannot separate depths, and it is the case implementers
@@ -45,6 +46,7 @@ under verification, alongside the evidence a verifier would have fetched.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -250,6 +252,13 @@ def test_fixture_set_is_complete() -> None:
         "05-builder-accepts-dependency-publisher-untrusted.json",
         "06-builder-accepts-resolved-dependencies-absent.json",
         "07-builder-accepts-resolved-dependencies-empty.json",
+        "08-builder-accepts-last-dependency-unattested.json",
+        "09-builder-accepts-last-dependency-publisher-untrusted.json",
+        "10-builder-accepts-middle-dependency-unattested.json",
+        "11-builder-accepts-middle-dependency-publisher-untrusted.json",
+        "12-builder-accepts-dependency-unattested-then-publisher-untrusted.json",
+        "13-builder-accepts-dependency-publisher-untrusted-then-unattested.json",
+        "14-all-depths-accept-publisher-issuer-in-trusted-set.json",
     ]
 
 
@@ -260,7 +269,8 @@ def test_vector_matches_expected_verdict_at_every_depth(name: str, vector: dict[
 
 
 def test_control_accepts_at_every_depth() -> None:
-    """The floor. A set of rejections alone is passed by a verifier that rejects everything."""
+    """The floor. `01` is accepted at every depth, and it and `14` are the only vectors
+    that ask a verifier to complete `transitive` and report nothing."""
     for depth in DEPTHS:
         assert verify(CONTROL, depth)["outcome"] == "accept"
 
@@ -551,10 +561,30 @@ def test_surface_mutation_rejects_at_every_depth() -> None:
         assert verify(mutated, depth)["outcome"] == "reject"
 
 
-def _checking_only_first(count: int) -> tuple[Rule, ...]:
-    """The rule set of a verifier that walks `resolvedDependencies` and stops early."""
+WALKS_THE_LIST = ("dependency_attestation_missing", "dependency_publisher_untrusted")
 
-    def truncated(check: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]], bool]:
+# The rules a verifier reads too little of the list for: both, or one of them while the
+# other still reads every entry.
+UNDER_READ = {
+    "both": WALKS_THE_LIST,
+    "dependency_attestation_missing": WALKS_THE_LIST[:1],
+    "dependency_publisher_untrusted": WALKS_THE_LIST[1:],
+}
+
+Entries = list[dict[str, Any]]
+
+
+def _reading_only(
+    part: Callable[[Entries], Entries],
+    codes: Sequence[str] = WALKS_THE_LIST,
+    rules: Sequence[Rule] = RULES,
+) -> tuple[Rule, ...]:
+    """The rule set of a verifier whose rules in `codes` read only `part` of the list.
+
+    `rules` is the set to weaken, so a second call gives another rule a part of its own.
+    """
+
+    def partial(check: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]], bool]:
         def run(vector: dict[str, Any]) -> bool:
             dependencies = _resolved_dependencies(vector)
             if not dependencies:
@@ -563,22 +593,50 @@ def _checking_only_first(count: int) -> tuple[Rule, ...]:
             statement = _attestation(trimmed)
             assert statement is not None
             build_definition = statement["predicate"]["buildDefinition"]
-            build_definition["resolvedDependencies"] = dependencies[:count]
+            build_definition["resolvedDependencies"] = part(dependencies)
             return check(trimmed)
 
         return run
 
-    walks_the_list = ("dependency_attestation_missing", "dependency_publisher_untrusted")
     return tuple(
-        Rule(rule.code, rule.depth, rule.effect, truncated(rule.check))
-        if rule.code in walks_the_list
+        Rule(rule.code, rule.depth, rule.effect, partial(rule.check))
+        if rule.code in codes
         else rule
-        for rule in RULES
+        for rule in rules
     )
 
 
+def _told_apart_by(weakened: Sequence[Rule]) -> list[str]:
+    """The vectors for which a verifier running `weakened` does not give the expected
+    appraisal: the whole of it, as `test_deleting_a_rule_changes_a_fixture_verdict`
+    compares it. A reader of part of the list can differ from a full reader in
+    `verified_depth` and `unresolved` alone, with the same `outcome`."""
+    return [
+        name
+        for name, vector in FIXTURES
+        if any(verify(vector, depth, weakened) != vector["expected"][depth] for depth in DEPTHS)
+    ]
+
+
+def test_the_partial_reader_is_told_apart_by_what_it_does_not_read_and_nothing_else() -> None:
+    """The two ends of `_reading_only`, which the tests below use to build a reader of
+    part of the list. Reading the whole list through it changes no appraisal, so a
+    difference they find comes from the part left out. Reading none of it changes the
+    appraisal of each vector that expects a code from a rule that walks the list, and of
+    no other."""
+    assert _told_apart_by(_reading_only(lambda dependencies: dependencies)) == []
+    assert _told_apart_by(_reading_only(lambda dependencies: [])) == [
+        name
+        for name, vector in FIXTURES
+        if set(WALKS_THE_LIST) & _expected_codes(vector, "transitive")
+    ]
+
+
+@pytest.mark.parametrize("under_read", sorted(UNDER_READ))
 @pytest.mark.parametrize("count", [1, 2])
-def test_a_verifier_that_stops_early_in_the_dependency_list_is_caught(count: int) -> None:
+def test_a_verifier_that_stops_early_in_the_dependency_list_is_caught(
+    count: int, under_read: str
+) -> None:
     """Distinct failure codes are not enough on their own.
 
     `test_each_boundary_is_separated_by_two_independent_vectors` asks that the two
@@ -586,32 +644,424 @@ def test_a_verifier_that_stops_early_in_the_dependency_list_is_caught(count: int
     still be wrong by running them over too few dependencies, and that defeats distinct
     codes without emitting one: every check is implemented, so no code is missing.
 
-    Both dependency vectors once placed their defect last, so a verifier reading any
-    proper prefix of the list accepted both while still rejecting the absent-list vector
-: presenting as a `dependency_chain` verifier having read one dependency of three.
-    At least one vector must therefore fail for a verifier that stops early.
+    That verifier is caught when the appraisal it gives for some vector is not the
+    expected one. A defect inside the part of the list it reads cannot do that, because
+    it reports the defect as a full reader does. So a verifier that stops early is
+    caught only by a vector whose defect comes after the point where it stops. `04` and
+    `05` put their defective input first. `08` and `09` are `04` and `05` with it last,
+    and `12` and `13` carry a defective input last as well.
+
+    This test once counted a vector as catching the verifier when the verifier still
+    rejected it. Rejection is what the vector expects, so it counted the vectors that
+    verifier passes. It was green with both defective inputs first, where a verifier
+    reading one dependency of three gave the expected appraisal of every vector.
+
+    The three tests that follow the mirror of this one are about the readers this one
+    and its mirror leave out: one that skips a position between the ends, one that stops
+    at the first defective input, and one that chooses what to read by which input it is.
     """
-    weakened = _checking_only_first(count)
-    walks_the_list = {"dependency_attestation_missing", "dependency_publisher_untrusted"}
-    # Only the vectors whose rejection depends on reading the list. 06 rejects because
-    # the list is absent, which an early-stopping verifier still catches, so counting it
-    # would satisfy this assertion without testing anything.
-    separating = [
-        (name, vector)
-        for name, vector in FIXTURES
-        if verify(vector, "builder")["outcome"] == "accept"
-        and walks_the_list & set(verify(vector, "transitive")["failures"])
-    ]
-    assert separating, "no vector rejects on a rule that walks resolvedDependencies"
-    caught = [
-        name
-        for name, vector in separating
-        if verify(vector, "transitive", weakened)["outcome"] == "reject"
-    ]
-    assert caught, (
-        f"a verifier checking only the first {count} of resolvedDependencies is accepted "
-        f"by every vector that separates this boundary: {[n for n, _ in separating]}"
+    weakened = _reading_only(lambda dependencies: dependencies[:count], UNDER_READ[under_read])
+    assert _told_apart_by(weakened), (
+        f"a verifier reading only the first {count} of resolvedDependencies, for "
+        f"{under_read}, gives the expected appraisal of every vector"
     )
+
+
+@pytest.mark.parametrize("under_read", sorted(UNDER_READ))
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_verifier_that_starts_late_in_the_dependency_list_is_caught(
+    count: int, under_read: str
+) -> None:
+    """The mirror of the test above: a verifier that reads only the end of the list is
+    caught only by a vector whose defect comes before the point where it starts.
+
+    Both dependency vectors once placed their defect last (#166), and a verifier that
+    read only the last dependency of three gave the expected appraisal of both. `04` and
+    `05` now place it first, and this test keeps one of each there.
+    """
+    weakened = _reading_only(lambda dependencies: dependencies[-count:], UNDER_READ[under_read])
+    assert _told_apart_by(weakened), (
+        f"a verifier reading only the last {count} of resolvedDependencies, for "
+        f"{under_read}, gives the expected appraisal of every vector"
+    )
+
+
+LONGEST_LIST = 3
+EVERY_POSITION = tuple(range(LONGEST_LIST))
+
+
+def test_a_reader_that_skips_a_position_is_told_apart() -> None:
+    """The two tests above, for every reader that chooses by position.
+
+    No list here is longer than three, so such a reader keeps some of three positions.
+    Each of the two rules has eight ways to do that, and one of the 64 pairs reads
+    everything. The set tells the other 63 apart: `04` and `05` carry their defective
+    input first, `10` and `11` second and `08` and `09` last, and `12` and `13` carry one
+    second and one last.
+
+    Not counted, because no list here is long enough to count it on: a verifier that
+    reads only the first three or more inputs of a longer list, or only the last three
+    or more. No finite set of vectors catches every such verifier.
+    """
+    longest = max(len(_resolved_dependencies(vector)) for _, vector in FIXTURES)
+    assert longest == LONGEST_LIST, (
+        f"the longest resolvedDependencies list is now {longest} entries, not {LONGEST_LIST}.\n"
+        "This test counts readers by position over a list of three. Count them over the\n"
+        "longer list, then bring LONGEST_LIST and the README's section on position up to date."
+    )
+
+    def keeping(positions: Sequence[int]) -> Callable[[Entries], Entries]:
+        return lambda dependencies: [
+            entry for index, entry in enumerate(dependencies) if index in positions
+        ]
+
+    parts = [
+        kept
+        for size in range(LONGEST_LIST + 1)
+        for kept in itertools.combinations(range(LONGEST_LIST), size)
+    ]
+    passes = [
+        (first, second)
+        for first, second in itertools.product(parts, repeat=2)
+        if not _told_apart_by(
+            _reading_only(
+                keeping(second),
+                WALKS_THE_LIST[1:],
+                _reading_only(keeping(first), WALKS_THE_LIST[:1]),
+            )
+        )
+    ]
+    # The pair that reads everything is the control. It has to pass, and it alone.
+    assert passes == [(EVERY_POSITION, EVERY_POSITION)], (
+        "a reader that skips a position gives the expected appraisal of every vector.\n"
+        f"The positions read, for each of {WALKS_THE_LIST}:\n"
+        + "".join(f"  {pair}\n" for pair in passes if pair != (EVERY_POSITION, EVERY_POSITION))
+        + "A vector that caught it has gone or changed."
+    )
+    assert len(parts) ** 2 - len(passes) == 63
+
+
+UNATTESTED_THEN_UNTRUSTED = "12-builder-accepts-dependency-unattested-then-publisher-untrusted"
+UNTRUSTED_THEN_UNATTESTED = "13-builder-accepts-dependency-publisher-untrusted-then-unattested"
+
+
+def test_a_verifier_that_stops_at_the_first_defective_input_is_told_apart() -> None:
+    """Not a matter of position: a verifier can walk the list in order and stop at the
+    first input a rule objects to.
+
+    Where a list has one defective input it reads that input, wherever it sits, and
+    reports it as a full reader does. It is wrong only on a list with two defective
+    inputs that different rules object to. `12` has an unattested input and then an
+    untrusted-issuer one, and `13` has them the other way round.
+
+    Three such verifiers are told apart here. In the first, both rules stop at the first
+    input either objects to, and each of the two vectors catches it. In the other two
+    only one rule stops, at the other's finding: `dependency_publisher_untrusted` at the
+    first input with no attestation, which is its `continue` written as `break`, and
+    `dependency_attestation_missing` at the first input under an untrusted issuer. Each
+    of those is caught by one of the two vectors and gives the expected appraisal of
+    the other, which is why the set has both orders.
+    """
+    by_code = {rule.code: rule for rule in RULES}
+    by_name = dict(FIXTURES)
+    missing, untrusted = WALKS_THE_LIST
+
+    def stopping(codes: Sequence[str], at: Sequence[str]) -> tuple[Rule, ...]:
+        """The rules in `codes` read the list up to the first input a rule in `at` objects to."""
+        finders = [by_code[code] for code in at]
+
+        def up_to_the_first_finding(
+            check: Callable[[dict[str, Any]], bool],
+        ) -> Callable[[dict[str, Any]], bool]:
+            def run(vector: dict[str, Any]) -> bool:
+                dependencies = _resolved_dependencies(vector)
+                for stop in range(1, len(dependencies)):
+                    head = copy.deepcopy(vector)
+                    statement = _attestation(head)
+                    assert statement is not None
+                    build_definition = statement["predicate"]["buildDefinition"]
+                    build_definition["resolvedDependencies"] = dependencies[:stop]
+                    if any(rule.check(head) for rule in finders):
+                        return check(head)
+                return check(vector)
+
+            return run
+
+        return tuple(
+            Rule(rule.code, rule.depth, rule.effect, up_to_the_first_finding(rule.check))
+            if rule.code in codes
+            else rule
+            for rule in RULES
+        )
+
+    both_stop = stopping(WALKS_THE_LIST, WALKS_THE_LIST)
+    untrusted_stops = stopping([untrusted], [missing])
+    missing_stops = stopping([missing], [untrusted])
+    stoppers = {
+        f"{untrusted} stops at the first input with no attestation": untrusted_stops,
+        f"{missing} stops at the first input under an untrusted issuer": missing_stops,
+        "both rules stop at the first input either objects to": both_stop,
+    }
+    for name, weakened in stoppers.items():
+        assert _told_apart_by(weakened), (
+            f"a verifier in which {name} gives the expected appraisal of every vector"
+        )
+
+    # Why the set has both orders. Each of the two vectors catches the verifier that
+    # stops at its first defective input, and neither catches the one that stops at
+    # the other's. Both catch the one in which both rules stop.
+    assert UNATTESTED_THEN_UNTRUSTED in _told_apart_by(untrusted_stops)
+    assert UNTRUSTED_THEN_UNATTESTED not in _told_apart_by(untrusted_stops)
+    assert UNTRUSTED_THEN_UNATTESTED in _told_apart_by(missing_stops)
+    assert UNATTESTED_THEN_UNTRUSTED not in _told_apart_by(missing_stops)
+    assert {UNATTESTED_THEN_UNTRUSTED, UNTRUSTED_THEN_UNATTESTED} <= set(_told_apart_by(both_stop))
+
+    # With the unattested input first, a verifier that stops there downgrades and accepts
+    # a record the full reader rejects.
+    for weakened in (both_stop, untrusted_stops):
+        escaped = verify(by_name[UNATTESTED_THEN_UNTRUSTED], "transitive", weakened)
+        assert (escaped["outcome"], escaped["verified_depth"]) == ("accept", "builder")
+    # With the untrusted-issuer input first, one that stops there still rejects. What it
+    # loses is the input it never reached.
+    for weakened in (both_stop, missing_stops):
+        cut_short = verify(by_name[UNTRUSTED_THEN_UNATTESTED], "transitive", weakened)
+        assert cut_short == {
+            "outcome": "reject",
+            "verified_depth": "transitive",
+            "failures": [untrusted],
+            "unresolved": [],
+        }
+
+
+def test_a_reader_that_chooses_by_input_is_told_apart() -> None:
+    """The same for a reader that chooses what to read by which input it is, and not by
+    where the input sits.
+
+    A verifier can filter the list, by package type for one, or sort it before it stops.
+    `04`, `05` and the four vectors that move their defective input all make the same
+    input defective, the one the accepting control does not have, and a verifier that
+    read that input alone gave the expected appraisal of every one of them. `12` and
+    `13` make each of the other two inputs defective, once for each rule. So of the
+    readers in which each rule keeps some of the set's distinct inputs, chosen by name,
+    the only one that gives every expected appraisal keeps every input for both rules.
+
+    Every vector with a defective input lists the same three inputs. On such a list a
+    choice by package type, or by rank after sorting, is a choice by name, whatever
+    order the three come in, so this covers those readers too.
+    """
+    inputs = list(
+        dict.fromkeys(
+            entry["uri"] for _, vector in FIXTURES for entry in _resolved_dependencies(vector)
+        )
+    )
+
+    def keeping(uris: Sequence[str]) -> Callable[[Entries], Entries]:
+        return lambda dependencies: [entry for entry in dependencies if entry["uri"] in uris]
+
+    parts = [
+        kept for size in range(len(inputs) + 1) for kept in itertools.combinations(inputs, size)
+    ]
+    pairs = list(itertools.product(parts, repeat=2))
+    passes = [
+        (first, second)
+        for first, second in pairs
+        if not _told_apart_by(
+            _reading_only(
+                keeping(second),
+                WALKS_THE_LIST[1:],
+                _reading_only(keeping(first), WALKS_THE_LIST[:1]),
+            )
+        )
+    ]
+    # The last pair reads every input. It is the control. It has to pass, and it alone.
+    assert pairs[-1] == (tuple(inputs), tuple(inputs))
+    assert passes == [pairs[-1]], (
+        "a reader that leaves out an input gives the expected appraisal of every vector.\n"
+        f"The inputs read, for each of {WALKS_THE_LIST}:\n"
+        + "".join(f"  {pair}\n" for pair in passes if pair != pairs[-1])
+        + "A vector that made one of the inputs it leaves out defective has gone or changed,\n"
+        "or a vector has brought in an input that no vector makes defective."
+    )
+
+    with_a_defective_input = [
+        name
+        for name, vector in FIXTURES
+        if set(WALKS_THE_LIST) & _expected_codes(vector, "transitive")
+    ]
+    assert with_a_defective_input
+    by_name = dict(FIXTURES)
+    for name in with_a_defective_input:
+        listed = sorted(entry["uri"] for entry in _resolved_dependencies(by_name[name]))
+        assert listed == sorted(inputs), (
+            f"{name} has a defective input and does not list the inputs the others list.\n"
+            "The last paragraph of this test's docstring rests on their listing the same ones."
+        )
+
+
+UNTRUSTED_BY_THE_CONTEXT = "05-builder-accepts-dependency-publisher-untrusted"
+TRUSTED_BY_THE_CONTEXT = "14-all-depths-accept-publisher-issuer-in-trusted-set"
+
+
+def test_a_verifier_with_a_list_of_issuers_of_its_own_is_told_apart() -> None:
+    """Which issuers are trusted is the context's to say, in `trusted_publisher_issuers`.
+
+    In `01` to `13` the context trusts the same one issuer, and every attestation the
+    publisher rule objects to was signed under the same other one. A verifier that
+    trusts that one issuer, or refuses that other one, by a list of its own gives the
+    expected appraisal of all thirteen. `14` is `05` under a context that also trusts
+    the issuer `05` rejects: the evidence is the same, and at `transitive` one is
+    rejected and the other accepted. A verifier that does not read the context's list
+    cannot give both.
+    """
+
+    def with_a_list_of_its_own(own: Sequence[str]) -> tuple[Rule, ...]:
+        def fixed(check: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]], bool]:
+            def run(vector: dict[str, Any]) -> bool:
+                configured = copy.deepcopy(vector)
+                configured["context"]["trusted_publisher_issuers"] = list(own)
+                return check(configured)
+
+            return run
+
+        return tuple(
+            Rule(rule.code, rule.depth, rule.effect, fixed(rule.check))
+            if rule.code == "dependency_publisher_untrusted"
+            else rule
+            for rule in RULES
+        )
+
+    # Every list such a verifier could hold of the issuers these vectors name.
+    named = sorted(
+        {
+            issuer
+            for _, vector in FIXTURES
+            for issuer in [
+                *vector["context"]["trusted_publisher_issuers"],
+                *(
+                    attestation["verified_identity"]["issuer"]
+                    for attestation in vector["context"]["dependency_attestations"].values()
+                ),
+            ]
+        }
+    )
+    assert len(named) == 2
+    for size in range(len(named) + 1):
+        for own in itertools.combinations(named, size):
+            assert _told_apart_by(with_a_list_of_its_own(own)), (
+                f"a verifier that trusts {list(own)} whatever the context says gives the "
+                "expected appraisal of every vector"
+            )
+
+    # The control for the wrapper: given each vector's own list it is the full reader.
+    restored = [
+        name
+        for name, vector in FIXTURES
+        if any(
+            verify(
+                vector,
+                depth,
+                with_a_list_of_its_own(vector["context"]["trusted_publisher_issuers"]),
+            )
+            != vector["expected"][depth]
+            for depth in DEPTHS
+        )
+    ]
+    assert restored == []
+
+    by_name = dict(FIXTURES)
+    refused = by_name[UNTRUSTED_BY_THE_CONTEXT]
+    trusted = copy.deepcopy(by_name[TRUSTED_BY_THE_CONTEXT])
+    assert refused["expected"]["transitive"]["outcome"] == "reject"
+    assert trusted["expected"] == CONTROL["expected"]
+
+    # The verifier that trusts only the issuer the other contexts trust is the full
+    # reader on every one of them. `14` is the vector that catches it.
+    usual = refused["context"]["trusted_publisher_issuers"]
+    assert TRUSTED_BY_THE_CONTEXT in _told_apart_by(with_a_list_of_its_own(usual))
+
+    # The two differ in the trusted issuers and in nothing else a verifier reads.
+    issuers = trusted["context"]["trusted_publisher_issuers"]
+    assert issuers[:-1] == usual
+    trusted["context"]["trusted_publisher_issuers"] = issuers[:-1]
+    for key in ("name", "description", "expected"):
+        trusted[key] = refused[key]
+    assert trusted == refused
+
+
+# One vector, the vector that moves its defective input, and the position it moves to.
+POSITION_PAIRS = [
+    (
+        "04-builder-accepts-dependency-unattested",
+        "10-builder-accepts-middle-dependency-unattested",
+        1,
+    ),
+    (
+        "04-builder-accepts-dependency-unattested",
+        "08-builder-accepts-last-dependency-unattested",
+        2,
+    ),
+    (
+        "05-builder-accepts-dependency-publisher-untrusted",
+        "11-builder-accepts-middle-dependency-publisher-untrusted",
+        1,
+    ),
+    (
+        "05-builder-accepts-dependency-publisher-untrusted",
+        "09-builder-accepts-last-dependency-publisher-untrusted",
+        2,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "first,moved,position",
+    POSITION_PAIRS,
+    ids=[
+        "unattested-second",
+        "unattested-last",
+        "publisher-untrusted-second",
+        "publisher-untrusted-last",
+    ],
+)
+def test_a_position_pair_differs_only_in_where_the_defective_input_sits(
+    first: str, moved: str, position: int
+) -> None:
+    """`08` to `11` add positions, not cases: each is `04` or `05` with the defective
+    input moved from the front of the list, to its middle or to its back."""
+    by_name = dict(FIXTURES)
+    front, back = by_name[first], copy.deepcopy(by_name[moved])
+
+    def without(vector: dict[str, Any], index: int) -> dict[str, Any]:
+        shorter = copy.deepcopy(vector)
+        statement = _attestation(shorter)
+        assert statement is not None
+        del statement["predicate"]["buildDefinition"]["resolvedDependencies"][index]
+        return shorter
+
+    def defective(vector: dict[str, Any]) -> list[int]:
+        """The inputs whose removal leaves the rules that walk the list nothing to report."""
+        found = []
+        for index in range(len(_resolved_dependencies(vector))):
+            result = verify(without(vector, index), "transitive")
+            if not set(WALKS_THE_LIST) & (set(result["failures"]) | set(result["unresolved"])):
+                found.append(index)
+        return found
+
+    assert defective(front) == [0]
+    assert defective(back) == [position]
+
+    front_list = _resolved_dependencies(front)
+    assert len(front_list) == LONGEST_LIST
+    in_place = front_list[1:]
+    in_place.insert(position, front_list[0])
+    assert _resolved_dependencies(back) == in_place
+    statement = _attestation(back)
+    assert statement is not None
+    statement["predicate"]["buildDefinition"]["resolvedDependencies"] = copy.deepcopy(front_list)
+    # Names and explanation describe the pair, not its evidence.
+    for key in ("name", "description"):
+        back[key] = front[key]
+    assert back == front
 
 
 EMPTY_DEPENDENCIES = _load(
@@ -665,7 +1115,8 @@ def test_a_missing_key_only_dependency_check_is_caught_by_the_empty_list_pair() 
         for rule in RULES
     )
     # Establish the audit's gap, including the accepting control, rather than merely
-    # declaring that a mutant exists. All 18 original depth comparisons still pass.
+    # declaring that a mutant exists. All 18 original depth comparisons still pass, and
+    # so do the 21 that `08` to `14` add.
     for name, vector in FIXTURES:
         if name == "07-builder-accepts-resolved-dependencies-empty":
             continue

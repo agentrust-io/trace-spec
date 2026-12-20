@@ -47,7 +47,12 @@ pytest -m level0
 pytest --tb=short -x
 ```
 
-Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads a JSON vector or builds a signed record in memory. The fixture names match the level they cover: `valid_level0`, `signed_eat_fixture`, `trust_record`.
+Each test file uses a pytest fixture (defined in `tests/conftest.py`) that loads
+a JSON vector or builds a signed record in memory. Imported names such as
+`valid_level0` describe schema-valid claim fields, not a passing conformance
+verdict: that fixture is unsigned and fails Level 0. Use a signed fixture such
+as `signed_eat_fixture` or `trust_record` when the test needs a passing signature
+check.
 
 A passing run looks like:
 
@@ -97,7 +102,7 @@ finding.skipped()     # True when status == SKIP
 finding.unverified()  # True when status == UNVERIFIED
 ```
 
-`UNVERIFIED` is distinct from `SKIP`. It means the check could not reach the evidence it needed: for TR-SIG-005, a signature that can be verified; for TR-POL-003, a policy bundle that could be read. Each code has a level from which it counts as a failure (TR-SIG-005 from Level 1, TR-POL-003 from Level 2; see [Unverified findings](../levels.md#unverified-findings)), so a caller cannot mistake an unverified record for a passing one.
+`UNVERIFIED` is distinct from `SKIP`. It means the check could not reach the evidence it needed: for TR-SIG-005, a signature that can be verified; for TR-POL-003, a policy bundle that could be read. Each code has a level from which it counts as a failure (TR-SIG-005 from Level 0, TR-POL-003 from Level 2; see [Unverified findings](../levels.md#unverified-findings)), so a caller cannot mistake an unverified record for a passing one.
 
 ---
 

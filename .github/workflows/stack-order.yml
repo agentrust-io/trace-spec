@@ -1,0 +1,93 @@
+name: Stack order
+
+# A pull request that carries the head commit of another open pull request sits
+# above it in a stack. Merging the upper one first lands the lower one's commits
+# with it, and after a squash merge the lower one is left open with its work
+# already on main (CONTRIBUTING.md, "Pull requests that build on one another").
+# This check fails the upper one and names the one to merge first. After a push
+# to the lower one, the upper one shares commits with it, or copies of them
+# after an amend or a rebase, without carrying its head commit; that fails too,
+# the lower number being taken to be below. It passes a draft, because a draft
+# cannot be merged. It reads the list of open pull requests and their commits
+# and writes nothing, so it needs no write token and runs on pull_request, not
+# pull_request_target.
+#
+# It runs on these five events of the pull request itself and on a re-run of the
+# job, and on nothing else: not when the pull request below merges, and not when
+# any other pull request changes. Each run reads the list and the base branch as
+# they then are. `edited` is left out because it also fires on every change to a
+# title or a description, so a pull request whose base branch is changed keeps
+# its last result until the next of those events or a re-run.
+#
+# There is no paths filter: a required check that does not run stays pending and
+# holds the merge.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+# There is no concurrency group: each run reads only what is there when it runs
+# and takes seconds, so every run finishes, and none is left cancelled on a commit
+# for a required check to read. changelog-guard.yml has the same rule, for a case
+# of its own.
+
+jobs:
+  order:
+    name: Stack order
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Full history, so that whether one commit carries another can be read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The base branch is read from the list, which gives it as it is now; the
+      # event gives the one it had then, which a re-run after a change of base
+      # branch must not use. Everything is fetched under refs/stack-order/: the
+      # checkout keeps the merge commit at refs/remotes/pull/N/merge, so
+      # refs/remotes/pull/N cannot be made a ref. Both fetches are anonymous:
+      # the checkout keeps no credentials, and a public repository serves its
+      # branches and refs/pull/N/head to anyone.
+      #
+      # The tool runs from the checkout, the commit this file comes from, so the
+      # step and the tool always match: a pull request that changes both is
+      # checked with both, and one that fixes the tool is checked with the fix.
+      # The base commit is the base branch as fetched here, not the event's,
+      # which can be far behind the branch. This pull request's head commit is
+      # the event's and the others' are the ones fetched here, since the list can
+      # lag behind a push. The
+      # tool uses the standard library alone, so the runner's own python3 runs
+      # it and no Python is set up. `shell: bash` turns pipefail on, so a failed
+      # read of the list or a failed fetch fails the step.
+      - name: Fail if this pull request carries another open pull request's commits
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq '.[] | {number, state, draft, head: {sha: .head.sha}, base: {ref: .base.ref}}' \
+            | jq -s . > "$RUNNER_TEMP/pulls.json"
+          base=$(jq -r --argjson n "$NUMBER" \
+            'first(.[] | select(.number == $n) | .base.ref) // empty' "$RUNNER_TEMP/pulls.json")
+          base=${base:-$BASE_REF}
+          git fetch --quiet --no-tags origin "+refs/heads/$base:refs/stack-order/base"
+          jq -r --arg base "$base" \
+            '.[] | select(.base.ref == $base) | "+refs/pull/\(.number)/head:refs/stack-order/pull/\(.number)"' \
+            "$RUNNER_TEMP/pulls.json" \
+            | xargs -r git fetch --quiet --no-tags origin
+          python3 tools/stack_order.py --repo . --pulls "$RUNNER_TEMP/pulls.json" \
+            --base "$base=$(git rev-parse refs/stack-order/base)" --fetched refs/stack-order/pull \
+            --only "$NUMBER" --event-head "$HEAD_SHA" --event-draft "$DRAFT" --annotate

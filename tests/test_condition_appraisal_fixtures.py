@@ -200,6 +200,79 @@ def test_the_altered_store_differs_in_one_field_only() -> None:
     assert altered["appraisals"]["appraisal/2"]["outcome"]["status"] == "pass"
 
 
+def _matches_input(binding: dict, requested: dict) -> bool:
+    return binding["id"] == requested["id"] and binding["digest"] == _jcs_sha256(requested)
+
+
+def test_a_matching_digest_alone_does_not_match_another_identifier() -> None:
+    # Test the comparison alone, without changing or re-signing any appraisal.
+    requested = _load("context.json")["deliverable"]
+    binding = _load("appraisal-store.json")["appraisals"]["appraisal/1"]["subject"]
+    assert _matches_input(binding, requested)
+    assert not _matches_input({**binding, "id": "task:other/deliverable"}, requested)
+
+
+def _finding_for_context(
+    record: dict, store: dict, context: dict, *, signer: dict, now: int
+) -> str | None:
+    """Example caller policy. Return an issuer's finding only for the requested inputs."""
+    verify_record(record, signer, now=now, max_age_seconds=86400, max_future_skew_seconds=300)
+    assessment = _assess(record, store, EXPECTED["issuer_keys"])
+    if assessment["verdict"] != "appraisal-verified":
+        return None
+    (reference,) = record["references"]
+    obj = store["appraisals"][reference["id"]]
+    if not _matches_input(obj["subject"], context["deliverable"]):
+        return None
+    if not _matches_input(obj["condition"], context["condition"]):
+        return None
+    return assessment["outcome"]
+
+
+@pytest.mark.parametrize(("name", "finding"), [
+    ("01-appraisal-verified.json", "pass"),
+    ("02-appraisal-altered-after-issue.json", None),
+    ("03-outcome-is-a-fail.json", "fail"),
+    ("04-reference-unresolvable.json", None),
+    ("05-issuer-key-not-configured.json", None),
+])
+def test_finding_for_the_requested_context(name: str, finding: str | None) -> None:
+    store = _load(EXPECTED["cases"][name]["store"])
+    assert _finding_for_context(
+        _load(name), store, _load("context.json"),
+        signer=EXPECTED["trace_signer_jwk"], now=1790010060,
+    ) == finding
+
+
+@pytest.mark.parametrize("change", ["deliverable", "condition"])
+def test_a_verified_pass_does_not_carry_over_to_changed_inputs(change: str) -> None:
+    record = _load("01-appraisal-verified.json")
+    store = _load("appraisal-store.json")
+    context = _load("context.json")
+    # Keep both identifiers. Only the caller's copy of one input changes.
+    if change == "deliverable":
+        context["deliverable"]["files"][0]["sha256"] = "0" * 64
+    else:
+        context["condition"]["criteria"].append("the build is reproducible")
+    assert _assess(record, store, EXPECTED["issuer_keys"])["verdict"] == "appraisal-verified"
+    assert _finding_for_context(
+        record, store, context, signer=EXPECTED["trace_signer_jwk"], now=1790010060,
+    ) is None
+
+
+def test_the_caller_checks_the_record_before_using_the_finding() -> None:
+    record = _load("01-appraisal-verified.json")
+    context = _load("context.json")
+    # No resolver is available. Both errors should surface before consulting it.
+    with pytest.raises(ValueError, match="record is stale"):
+        _finding_for_context(
+            record, {}, context, signer=EXPECTED["trace_signer_jwk"], now=1790010061,
+        )
+    (issuer_key,) = EXPECTED["issuer_keys"].values()
+    with pytest.raises(ValueError, match="does not identify the trusted key"):
+        _finding_for_context(record, {}, context, signer=issuer_key, now=1790010060)
+
+
 def test_the_generator_reproduces_the_committed_bytes(tmp_path: Path) -> None:
     subprocess.run([sys.executable, str(GENERATOR), "--out", str(tmp_path)], check=True,
                    capture_output=True)
