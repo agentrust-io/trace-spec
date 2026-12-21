@@ -162,4 +162,4 @@ That is evidence over the inputs those tests use, not a proof of equivalence ove
 
 Task contracts, deviation signals, heartbeat deadlines, anchoring in the registry, and action tickets.
 
-**Referencing a run.** `run_id` names a run's start, not the run: runs whose `run_start` blocks are identical share it, as vectors 01 and 02 do. A Trust Record's `references` entry needs an identifier and a digest for the whole run, which this draft does not define yet.
+**Referencing a run.** `run_id` names a run's start, not the run: runs whose `run_start` blocks are identical share it, as vectors 01 and 02 do. A Trust Record's `references` entry needs an identifier and a digest for the whole run, which this draft does not define yet. `docs/rfcs/behavior-trace-binding.md` proposes them.
