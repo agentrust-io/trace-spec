@@ -92,7 +92,7 @@ function signingBytes(block: Record<string, unknown>): Uint8Array {
 type Pinned = Map<string, Map<string, CryptoKey>>;
 
 /** Map edge -> kid -> key. Refuses a malformed key set up front. */
-async function pinnedIndex(pinnedKeys: unknown): Promise<Pinned> {
+export async function pinnedIndex(pinnedKeys: unknown): Promise<Pinned> {
   if (!isPlainObject(pinnedKeys)) {
     fail("invalid_argument", "pinnedKeys must map an edge name to a list of JWKs");
   }

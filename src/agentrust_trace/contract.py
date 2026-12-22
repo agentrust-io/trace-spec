@@ -21,7 +21,9 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agentrust_trace.behavior import BLOCK_CODES, MAX_BLOCKS, _jcs, _Validator, verify_run
+from agentrust_trace.behavior import (
+    BLOCK_CODES, MAX_BLOCKS, _jcs, _pinned_index, _Validator, verify_run,
+)
 from agentrust_trace.sign import _b64url_decode, _pubkey_from_jwk, jwk_thumbprint, key_to_jwk
 
 PROFILE = "agentrust-task-contract/experimental-v1"
@@ -90,6 +92,8 @@ def _contract_codes(contract: Any, trusted: set[str] | None) -> set[str]:
     try:
         if not _validator().is_valid(contract):
             return {"contract_schema_invalid"}
+        # The signer controls these keys, unlike verify_run's caller-supplied pins.
+        _pinned_index(contract["edge_keys"])
         signed = _signing_bytes(contract)
     except (ValueError, RecursionError):
         return {"contract_schema_invalid"}

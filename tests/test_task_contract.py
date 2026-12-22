@@ -31,7 +31,7 @@ def _load(path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_all_vectors_were_found() -> None:
-    assert len(VECTORS) == 35
+    assert len(VECTORS) == 37
 
 
 @pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
@@ -41,6 +41,15 @@ def test_vector(path: pathlib.Path) -> None:
         v["blocks"], v["contract"], trusted_requesters=v["trusted_requesters"]
     )
     assert got == v["expected"]
+
+
+@pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
+def test_verify_contract_agrees_with_contract_half_of_vector(path: pathlib.Path) -> None:
+    v = _load(path)
+    codes = [code for code in v["expected"]["codes"] if code in CONTRACT_CODES]
+    assert verify_contract(v["contract"], trusted_requesters=v["trusted_requesters"]) == {
+        "classification": "rejected" if codes else "verified", "codes": codes,
+    }
 
 
 def test_every_contract_and_binding_code_has_a_vector() -> None:
