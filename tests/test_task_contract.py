@@ -91,6 +91,21 @@ def _contract(requester: Ed25519PrivateKey, edges: dict[str, Ed25519PrivateKey])
     }
 
 
+@pytest.mark.parametrize("case", ["wrapper_only", "later_cmcp_key"])
+@pytest.mark.parametrize("verify_run", [False, True], ids=["contract", "contracted_run"])
+def test_malformed_pinned_edge_key_is_a_code(case: str, verify_run: bool) -> None:
+    requester = Ed25519PrivateKey.generate()
+    unsigned = _contract(requester, {"wrapper": requester, "cmcp": requester})
+    invalid = {"kty": "OKP", "crv": "Ed25519", "x": "_" * 43}
+    if case == "wrapper_only":
+        unsigned["edge_keys"]["wrapper"] = [invalid]
+    else:
+        unsigned["edge_keys"]["cmcp"].append(invalid)
+    signed = sign_contract(unsigned, requester)
+    result = verify_contracted_run([], signed) if verify_run else verify_contract(signed)
+    assert result == {"classification": "rejected", "codes": ["contract_schema_invalid"]}
+
+
 def test_a_run_started_under_a_signed_contract_verifies() -> None:
     requester = Ed25519PrivateKey.generate()
     keys = {"wrapper": Ed25519PrivateKey.generate(), "cmcp": Ed25519PrivateKey.generate()}
