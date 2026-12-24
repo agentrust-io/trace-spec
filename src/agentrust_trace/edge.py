@@ -30,6 +30,7 @@ import os
 import pathlib
 import re
 import secrets
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -55,6 +56,11 @@ _EXT_NAME = re.compile(r"[A-Za-z0-9._:/@+~-]{1,64}")
 _EXT_MAX = 32
 # Not following a link planted at a path the edge writes; Windows has no such flag.
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# A FIFO in place of the content file must not block the edge. Linux never
+# blocks a read-write open of a FIFO (and fstat then refuses it); POSIX leaves
+# that open undefined, so O_NONBLOCK keeps it from blocking elsewhere.
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 _RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
 _RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips", "content"})
@@ -206,11 +212,21 @@ class ContentLog:
     JSON line per distinct commitment, ``{"commitment": ..., "data": <unpadded
     base64url>}``, in a file created 0600. Anyone holding the run's commitment
     key can check each line against the signed block that holds its commitment;
-    a line that does not match proves nothing and is not shown.
+    a line that does not match proves nothing and is not shown. A reader skips
+    blank lines and lines that are not JSON.
 
-    Keeping is best effort: a write that fails is logged and the edge carries
-    on, since the commitment in the block is the record and the content only
-    explains it.
+    Each line is written whole in one append, on a line of its own: after a
+    write that stopped part way, the next starts a new line, so the fragment is
+    one unreadable line and the value is kept again.
+
+    The file is written only if, as opened, it is a regular file with one link;
+    on POSIX also only if it is the edge's own and no one else may read it, and
+    never through a symlink. On Windows there is no no-follow open and no owner
+    or mode to check: the file's protection is its directory's.
+
+    Keeping is best effort: a write that fails or is refused is logged and the
+    edge carries on, since the commitment in the block is the record and the
+    content only explains it.
     """
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
@@ -225,13 +241,29 @@ class ContentLog:
             line = json.dumps({"commitment": commitment,
                                "data": base64.urlsafe_b64encode(data).decode().rstrip("=")})
             try:
-                fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW, 0o600)
-                with os.fdopen(fd, "a", encoding="utf-8") as handle:
-                    handle.write(line + "\n")
-            except OSError as exc:
+                self._append(line.encode() + b"\n")
+            except (OSError, ValueError) as exc:  # ValueError: a path with a NUL
                 logger.warning("content log %s: could not keep content: %s", self._path, exc)
                 return
             self._seen.add(commitment)
+
+    def _append(self, line: bytes) -> None:
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _NOFOLLOW | _NONBLOCK | _CLOEXEC
+        fd = os.open(self._path, flags, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("not a regular file with one link")
+            if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise OSError("not owner-only")
+            if info.st_size:
+                os.lseek(fd, -1, os.SEEK_END)
+                if os.read(fd, 1) != b"\n":  # a write stopped part way
+                    line = b"\n" + line
+            if os.write(fd, line) != len(line):
+                raise OSError("the line was written in part")
+        finally:
+            os.close(fd)
 
 
 def committer_for(run: RunContext) -> Committer:
@@ -343,9 +375,12 @@ class EdgeChain:
     ) -> dict[str, Any]:
         """Record the tips this edge has seen from its peers, and any *ext*
         values the edge states about itself (labelled ``asserted``)."""
+        if not isinstance(peers, Mapping):
+            raise ValueError("peers must be a mapping")
+        ext = _ext(ext)
         body: dict[str, Any] = {"peers": dict(peers)}
         if ext:
-            body["ext"] = dict(ext)
+            body["ext"] = ext
         return self.append("heartbeat", body, provenance=_asserted(ext))
 
 

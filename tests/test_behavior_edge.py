@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
+import os
 import pathlib
 import re
 import threading
@@ -580,11 +582,27 @@ def test_a_live_edge_announces_itself_when_it_opens(tmp_path: pathlib.Path) -> N
 
 # ── Kept content ─────────────────────────────────────────────────────────────
 
+#: What only POSIX gives: a no-follow open, an owner and a file mode.
+posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file owner, mode and links")
+COMMITMENT = "hmac-sha256:" + "a" * 64
+
 
 def _kept(path: pathlib.Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def _readable(path: pathlib.Path) -> list[dict[str, Any]]:
+    """The lines a reader takes: blank lines and lines that are not JSON skipped."""
+    kept = []
+    for line in path.read_text().splitlines():
+        try:
+            kept.append(json.loads(line))
+        except ValueError:
+            continue
+    return kept
+
+
+@posix_only
 def test_content_is_kept_with_its_commitment_once_and_privately(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "content.jsonl"
     run = edge.load_run_file(_run_file(tmp_path, content=str(path)))
@@ -631,6 +649,77 @@ def test_a_failed_write_is_tried_again(tmp_path: pathlib.Path) -> None:
     folder.mkdir()
     log.keep("hmac-sha256:" + "a" * 64, b"x")
     assert len(_kept(folder / "c.jsonl")) == 1
+
+
+@posix_only
+def test_an_existing_content_file_is_written_only_if_owner_only(tmp_path: pathlib.Path,
+                                                                caplog: Any) -> None:
+    path = tmp_path / "c.jsonl"
+    path.write_text("")
+    path.chmod(0o644)  # others may read it: refused, as opened
+    edge.ContentLog(path).keep(COMMITMENT, b"secret")
+    assert path.read_text() == "" and "not owner-only" in caplog.text
+    path.chmod(0o600)  # the edge's own, owner-only: written
+    edge.ContentLog(path).keep(COMMITMENT, b"secret")
+    assert len(_kept(path)) == 1
+
+
+@posix_only
+def test_content_is_not_kept_through_a_hard_link(tmp_path: pathlib.Path, caplog: Any) -> None:
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("")
+    target.chmod(0o600)
+    os.link(target, tmp_path / "c.jsonl")
+    edge.ContentLog(tmp_path / "c.jsonl").keep(COMMITMENT, b"secret")
+    assert target.read_text() == "" and "one link" in caplog.text
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_fifo_in_place_of_the_content_file_does_not_block_the_edge(
+    tmp_path: pathlib.Path, caplog: Any
+) -> None:
+    fifo = tmp_path / "c.jsonl"
+    os.mkfifo(fifo, 0o600)
+    done = threading.Event()
+    threading.Thread(target=lambda: (edge.ContentLog(fifo).keep(COMMITMENT, b"x"), done.set()),
+                     daemon=True).start()
+    assert done.wait(5), "keeping content blocked on a FIFO"
+    assert "could not keep content" in caplog.text
+
+
+@pytest.mark.parametrize("fail", ["short", "enospc"])
+def test_a_write_that_stops_part_way_loses_nothing(tmp_path: pathlib.Path, monkeypatch: Any,
+                                                   fail: str) -> None:
+    """Half the line reaches the file, then the write stops: the next write starts
+    a new line, so the fragment is one unreadable line and the value is kept."""
+    path = tmp_path / "c.jsonl"
+    log = edge.ContentLog(path)
+    log.keep("hmac-sha256:" + "b" * 64, b"before")
+    real = os.write
+    calls = []
+
+    def half(fd: int, data: bytes) -> int:
+        calls.append(data)
+        if len(calls) == 1:
+            written = real(fd, data[: len(data) // 2])
+            if fail == "enospc":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return written
+        return real(fd, data)
+
+    monkeypatch.setattr(edge.os, "write", half)
+    log.keep(COMMITMENT, b"value")
+    log.keep(COMMITMENT, b"value")  # not taken as kept: written again
+    assert calls[1].startswith(b"\n")
+    assert [line["commitment"] for line in _readable(path)] == ["hmac-sha256:" + "b" * 64,
+                                                                 COMMITMENT]
+    log.keep("hmac-sha256:" + "c" * 64, b"after")  # a whole line before: no blank line
+    assert not calls[2].startswith(b"\n")
+
+
+def test_a_content_path_with_a_nul_does_not_stop_the_edge(caplog: Any) -> None:
+    edge.ContentLog("c\x00.jsonl").keep(COMMITMENT, b"x")
+    assert "could not keep content" in caplog.text
 
 
 # ── What an edge states about itself ─────────────────────────────────────────
@@ -735,6 +824,7 @@ def test_a_refused_update_leaves_what_the_edge_states(tmp_path: pathlib.Path) ->
     assert blocks[0]["body"]["ext"] == {"attestation": "none"}
 
 
+@posix_only
 def test_content_is_not_kept_through_a_planted_link(tmp_path: pathlib.Path, caplog: Any) -> None:
     target = tmp_path / "elsewhere.txt"
     target.write_text("")
@@ -743,6 +833,48 @@ def test_content_is_not_kept_through_a_planted_link(tmp_path: pathlib.Path, capl
     edge.ContentLog(link).keep("hmac-sha256:" + "a" * 64, b"secret")
     assert target.read_text() == ""
     assert "could not keep content" in caplog.text
+
+
+@pytest.mark.parametrize(("peers", "ext"), [({}, 5), ({}, [1]), ({}, {1: True}),
+                                            ({}, {"v": "two words"}), (5, None)])
+def test_a_heartbeat_refuses_what_is_not_a_peer_map_or_ext(peers: Any, ext: Any) -> None:
+    chain = edge.start_run(Ed25519PrivateKey.generate(), sink=lambda _b: None)
+    with pytest.raises(ValueError):
+        chain.heartbeat(peers, ext)
+
+
+def test_an_update_is_checked_with_what_the_edge_already_states(tmp_path: pathlib.Path) -> None:
+    """20 values and 20 more are 40, past the limit of 32: refused, unchanged."""
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    first = {f"a{i}": True for i in range(20)}
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False, ext=first)
+    with pytest.raises(ValueError, match="at most 32"):
+        live.update_ext({f"b{i}": True for i in range(20)})
+    live.beat()
+    assert blocks[0]["body"]["ext"] == first
+
+
+def test_updates_at_once_are_not_lost(tmp_path: pathlib.Path, monkeypatch: Any) -> None:
+    """Two updates whose checks overlap both land: each merges under the lock."""
+    run = edge.load_run_file(_run_file(tmp_path))
+    blocks: list[dict[str, Any]] = []
+    live = edge.open_edge(run, "cmcp", sink=blocks.append, timer=False)
+    real = edge._ext
+
+    def slow(ext: Any) -> Any:
+        time.sleep(0.05)  # widen the window between reading and storing
+        return real(ext)
+
+    monkeypatch.setattr(edge, "_ext", slow)
+    threads = [threading.Thread(target=live.update_ext, args=({name: True},))
+               for name in ("one", "two")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    live.beat()
+    assert blocks[0]["body"]["ext"] == {"one": True, "two": True}
 
 
 def test_what_an_edge_states_can_change_from_the_next_heartbeat(tmp_path: pathlib.Path) -> None:
