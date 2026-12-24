@@ -29,7 +29,7 @@ const VECTORS = readdirSync(DIR)
 const VALID = VECTORS.filter((v) => v.expected.codes.length === 0);
 
 test("all vectors were found", () => {
-  assert.equal(VECTORS.length, 51);
+  assert.equal(VECTORS.length, 52);
   assert.equal(VALID.length, 9);
 });
 

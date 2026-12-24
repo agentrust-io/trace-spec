@@ -60,7 +60,7 @@ Every body is closed: a member not listed is a schema failure. Every body may al
 
 | Kind | Required | Optional |
 |---|---|---|
-| `run_start` | | `contract` (digest), `manifest` (digest) |
+| `run_start` | | `contract` (digest), `manifest` (digest), `command` (commitment to the JSON array of the agent's arguments) |
 | `model_call` | `model` (identifier, as the provider states it), `request`, `response` (commitments) | `requested_tools` (list of `{tool, args}`), `usage` (`input_tokens`, `output_tokens`) |
 | `tool_call` | `tool`, `args` (commitment), `decision` | `server`, `rule` |
 | `tool_result` | `tool`, `status` (`ok`, `error`) | `result` (commitment) |
@@ -97,6 +97,7 @@ A run has exactly one start and at most one end, both written by `wrapper`:
 - `run_start`: `wrapper`, `seq` 0, `prev` null, no `run_id`. Its digest is the `run_id` of every other block.
 - `run_end`: the one block at the end of the wrapper chain. No block may name it as a parent, since that would be activity after the end.
 - `heartbeat`: records what its edge had seen from its peers. A heartbeat may name `run_end` as a peer: that records that its edge saw the end, and is not activity.
+- What an edge states about itself goes in the `ext` of its `run_start` (the wrapper) or of its heartbeats, each value labelled `asserted` in `provenance`. `ext.attestation` names its attestation: `none` (keys made on the machine for the run, nothing attested), `software-only`, or a platform such as `tpm` or `sev-snp`. An edge may change what it states from one heartbeat to the next (a policy bundle reloaded, say). A verifier learns that the edge signed the statement, not that it is true.
 
 Blocks of other edges have no order relative to `run_end` beyond their links. A block that names `run_end` as a parent is after the end and is rejected.
 
@@ -152,7 +153,7 @@ Classification:
 
 ## 6. How the two implementations are held to each other
 
-- **Vectors.** Both run the 51 vectors in `examples/behavior-trace/` and must give the expected result for each: 7 `verified`, 2 `truncated` and 42 `rejected`. Every code has at least two vectors.
+- **Vectors.** Both run the 52 vectors in `examples/behavior-trace/` and must give the expected result for each: 7 `verified`, 2 `truncated` and 43 `rejected`. Every code has at least two vectors.
 - **Near-miss mutants.** `tests/test_behavior_trace_mutants.py` weakens each rule, one at a time, the way a careful reviewer might have written it: 22 mutants of the Python code and 20 of the compiled TypeScript (two Python rules, `$` anchoring and the bound on index digits, have no TypeScript counterpart). The Python mutants run at the lowest limit Python allows on converting digit strings to integers. Each must fail the vectors named beside it. The runner checks that the unmutated code passes, that every rewrite hits exactly one site, and that a mutant which breaks the verifier outright is reported killed.
 - **Random runs.** `tests/test_behavior_trace_parity.py` builds 600 runs from seeded random changes to valid runs and requires both implementations to give the same result for each, and the runs to reach every code and all three classifications. Changes to a block's content re-sign it, so the run reaches the checks after the signature; one change deliberately does not, to keep the signature check in play. The same file runs 17 inputs at the line between a configuration error and a verdict and requires both to draw it in the same place.
 
