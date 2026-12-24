@@ -30,9 +30,14 @@ A block's digest is SHA-256 over the RFC 8785 form of the whole block, signature
 | `heads` | Edge name to the digest of that edge's last block, for every edge other than `wrapper` that has blocks in the run. |
 | `records` | One entry for each Trust Record issued during the run: `record`, the record's digest (below); and `head`, the block digest the record's `behavior-trace` reference names (section 5). |
 
-A record's digest is computed as §3.1.3 computes `parent_record_hash`: SHA-256 over the RFC 8785 form of the complete record as published, signature included. For a profile with a JSON envelope, such as cMCP's RuntimeClaim, that is the whole signed envelope: the same bytes cMCP's `prev_claim_hash` digests.
+A record's digest is `sha256:` and the hex of SHA-256 over the RFC 8785 form of the record as signed and published, signature included:
 
-A `run_end` with `heads` is a **seal**, and the run is **sealed**. `heads` works as the `peers` of a last heartbeat, with a stronger rule: each must name its edge's last block. The seal's digest is the **run digest**. Each head commits to its edge's whole chain through `prev`, the wrapper's chain ends in the seal itself, and every block digest covers its signature. So the run digest covers every block of the run, the order within each chain, and every signature. The order of blocks in a file does not affect it, and it needs no canonical form beyond the one every block already has.
+- **An embedded-signature profile:** the complete record with its `signature` member, exactly as §3.1.3 computes `parent_record_hash`.
+- **A profile with a JSON envelope, such as cMCP's RuntimeClaim:** the whole signed envelope, the record and its signature together; for cMCP, the same bytes its `prev_claim_hash` digests. This departs from §3.1.3, which digests the record inside an envelope and so leaves the signature out. Here the digest covers the signature, as it does for every block.
+
+Only `sha256:` is used, as for block digests; §3.1.3's `sha384:` alternative is not. A verifier computes a `records` digest by this section, not by §3.1.3.
+
+A `run_end` with `heads` is a **seal**, and the run is **sealed**. `heads` works as the `peers` of a last heartbeat, with a stronger rule: each must name its edge's last block before the seal. The seal's digest is the **run digest**. Each head commits to its edge's whole chain through `prev`, the wrapper's chain ends in the seal itself, and every block digest covers its signature. So the run digest covers every block up to each head, the order within each chain, and every signature. The only blocks it does not cover are the heartbeats an edge may write after the seal (below), which carry nothing but that the edge saw it. The order of blocks in a file does not affect it, and it needs no canonical form beyond the one every block already has.
 
 The wrapper writes the seal last: it stops the agent, waits for each edge to stop writing and to issue its records, reads each edge's last block and each record, and signs `run_end`. The wait has a bound the wrapper sets. If an edge has not issued a record for a session by then, the wrapper seals without it, and the session's calls are in no listed record (`calls_not_covered`, section 7).
 
@@ -41,7 +46,7 @@ A verifier checking a sealed run adds two codes to `docs/rfcs/behavior-trace.md`
 | Code | When |
 |---|---|
 | `head_mismatch` | A head names no block of its edge; an edge other than `wrapper` has blocks and no head; a head names an edge with no blocks; or a `records` entry's `head` names no block of the run. |
-| `block_after_seal` | A block of an edge comes after that edge's head in its chain, and is not a heartbeat whose `peers` name the seal. Such a heartbeat records that the edge saw the end, as `docs/rfcs/behavior-trace.md` section 3 already allows, and is not covered by the run digest. |
+| `block_after_seal` | A block of an edge comes after that edge's head in its chain, other than one heartbeat whose body is exactly `{"peers": {"wrapper": <the seal's digest>}}`. That heartbeat records that the edge saw the end, as `docs/rfcs/behavior-trace.md` section 3 already allows; it holds no `ext`, so two copies of a sealed run can differ only in whether an edge says it saw the seal, and when. |
 
 Both reject the run, as `block_after_end` does. `head_mismatch` is what makes fact 3 checkable: a chain cut short no longer ends where the seal says it does.
 
@@ -63,13 +68,13 @@ An edge that issues Trust Records writes three things the other edges do not.
 
 The `tool_call` block cannot carry these: an edge that signs it before forwarding, and refuses the call if it cannot, writes it before the audit entry exists. In cMCP the entry for an allowed call is written after the upstream answers.
 
-**A `session_end` block for each record, written before the record is signed.** Its members are `session`, the session the record counts over, and `record_key`, the RFC 7638 thumbprint of the key that signs the record (as `kid` is for a block). The record's reference names this block (section 5). Because every `session_end` states the key, a record's key is always stated at the block it names, and a change of key needs nothing more than the next `session_end` stating the new one.
+**A `session_end` block for each record, written before the record is signed and after every call of its session has its `call_end`.** This needs a gateway to sign its record only once the calls still running at close have finished or been ended, each with its audit entry, so a call in flight at close is counted, or marked not counted, before the session ends. cMCP does: at close it stops admitting calls, waits for those running (cancelling any still running at its deadline), and checks that each has its terminal audit entry before it signs. Its members are `session`, the session the record counts over, and `record_key`, the RFC 7638 thumbprint of the key that signs the record (as `kid` is for a block). The record's reference names this block (section 5). Because every `session_end` states the key, a record's key is always stated at the block it names, and a change of key needs nothing more than the next `session_end` stating the new one.
 
 A verifier checking a run adds two codes to `docs/rfcs/behavior-trace.md` section 4, and both reject the run:
 
 | Code | When |
 |---|---|
-| `session_invalid` | An edge that has a `session_end` block has a `tool_call` with no `session`; or a `tool_call` or a second `session_end` names a session that already has a `session_end` earlier in that edge's chain. |
+| `session_invalid` | An edge that has a `session_end` block has a `tool_call` with no `session`; a `tool_call` or a second `session_end` names a session that already has a `session_end` earlier in that edge's chain; or a `tool_call` of a session has no `call_end` before that session's `session_end`. |
 | `call_end_invalid` | A `call_end` names no earlier `tool_call` of its edge, or names one another `call_end` already names. |
 
 These rules lean on an edge chaining only onto blocks it wrote. `EdgeChain` in `agentrust_trace.edge` keeps its place in memory, so if another holder of the block key wrote a block at that place, the edge's next block forks the chain and the run is `rejected`. An edge that read its place back from the blocks file could chain over such a block instead.
@@ -96,11 +101,11 @@ The seal's `records` points the other way. Together they bind in both directions
 
 This needs two things of a producer: one `tool_call` block for each call it decides, with a `call_end` marking those its `call_count` leaves out, and no `tool_call` block for a call that neither its `call_count` nor its audit records. In cMCP a call refused at the health check, for a stale attestation or for catalog drift, has no audit entry, and the edge writes no block for it.
 
-**Transcript.** `tool_transcript.hash` commits to a transcript the trace does not hold, so the count is all a verifier can check from the trace alone. A verifier that also holds the transcript checks that the `audit` values of the `call_end` blocks of a record's calls, in the chain order of those `call_end` blocks, are the digests of the transcript's `tool_call` entries in order, and that the transcript is the one `tool_transcript.hash` commits to. The check is made only when a transcript is given and each of the record's calls has a `call_end` with `audit` at or before its `session_end`. Calls can finish in another order than they started, so a producer writes each `call_end` in the order of the audit entries, not of the `tool_call` blocks.
+**Transcript.** `tool_transcript.hash` commits to a transcript the trace does not hold, so the count is all a verifier can check from the trace alone. A transcript is **admitted** only if it is the one `tool_transcript.hash` commits to: one handed over that is not proves nothing about the record, so the check is not made, and it is no finding. With an admitted transcript, the verifier checks that the `audit` values of the `call_end` blocks of a record's calls, in the chain order of those `call_end` blocks, are the digests of the transcript's `tool_call` entries in order. The check is made only when a transcript is admitted and each of the record's calls has a `call_end` with `audit` at or before its `session_end`. Its signer committed to both sides, the transcript through `tool_transcript.hash` and the `audit` values through the chain the record names, so a failed check is a finding of the record. Calls can finish in another order than they started, so a producer writes each `call_end` in the order of the audit entries, not of the `tool_call` blocks.
 
 ## 7. Trace appraisal
 
-A trace appraisal is a separate result, reported beside the Trust Record's own and never changing it. Input: one Trust Record with the key that verified it, the blocks of one run with the keys trusted for each edge, and optionally the transcript. Output: an outcome, a sorted list of findings, and the list of checks that were made, one for each finding below.
+A trace appraisal is a separate result, reported beside the Trust Record's own and never changing it. Input: one Trust Record with the key that verified it, the blocks of one run with the keys trusted for each edge, and optionally the transcript. The relying party supplies the edge keys, from its own configuration or a task contract it trusts, never from the run file or the trace's producers: otherwise a trace written by the gateway's own operator is `consistent` with that gateway's record, one party agreeing with itself. `consistent` never raises a record's assurance. Output: an outcome, a sorted list of findings, and the list of checks that were made, one for each finding below.
 
 The first matching row decides the outcome:
 
@@ -118,11 +123,11 @@ Findings, and who can cause each:
 
 | Finding | Of | When | Not checked when |
 |---|---|---|---|
-| `reference_ambiguous` | the record | More than one entry names this run. | |
+| `reference_ambiguous` | the record | The entries naming this run do not all carry the same `digest` (a missing `digest` differs from any). Entries with one `digest` and different resolvers, two parties keeping the run, are one reference. | |
 | `head_not_session_end` | the record | The block the entry's `digest` names is not a `session_end`. | The entry has no `digest`, or the blocks given do not hold that block. |
 | `record_key_differs` | the record | The named `session_end`'s `record_key` is not the thumbprint of the key that verified the record. | As above. |
 | `call_count_differs` | the record | The record's `call_count` is not the number of its calls (section 6). | As above, or the record has no `call_count`. |
-| `transcript_differs` | the record | The check in section 6 fails. | As above, or the check in section 6 cannot be made. |
+| `transcript_differs` | the record | An admitted transcript's `tool_call` entries do not match the `audit` values (section 6). | As above, or no transcript is admitted (none given, or it is not the one `tool_transcript.hash` commits to), or a call has no `audit`. |
 | `head_not_in_run` | the trace | The entry's `digest` names no block of the run. | The run is not sealed, or the entry has no `digest`. |
 | `record_not_named` | the trace | No `records` entry holds this record's digest, or the entry that does names a `head` other than the record's `digest`. | The run is not sealed. |
 | `calls_not_covered` | the trace | A `tool_call` block of the issuing edge (the edge of the block the record names), other than one its `call_end` marks as not counted, is not among the calls of any record the seal lists. | The run is not sealed, or does not hold the block the record names. |
@@ -147,7 +152,7 @@ Deviation signals (`docs/rfcs/deviation-signals.md`) are computed from the run a
 What `refuse_on_record` gives up:
 
 - It does not refuse on a finding of the trace: a record the seal does not list, a second record over the same `session_end` where the seal lists only the first, or a record naming a block the sealed run does not hold.
-- It does not refuse when a check was not made: a record with no `call_count`, a reference with no `digest`, or a named block the copy does not hold.
+- It does not refuse when a check was not made: a record with no `call_count`, a reference with no `digest`, a named block the copy does not hold, or a transcript that is not the one the record commits to.
 - It checks a record against the session its `session_end` names, which the record's signer chose. It cannot tell whether that is the session the record was about.
 - Whoever holds the edge's block key, the wrapper included where a run file hands it out, can write a `session_end` stating another key and so give that key's record a block to name.
 
@@ -176,4 +181,4 @@ What `refuse_on_record` gives up:
 
 ## 12. If accepted
 
-In order: the schema (`heads` and `records` on `run_end`, `session` on `tool_call`, the `call_end` and `session_end` kinds) and both verifiers (`agentrust_trace.behavior` and `verifyRun`) with vectors for each new code; the appraisal and the two levels in both, with vectors for each outcome and finding; the registry's definition for `behavior-trace`; then producers, a gateway that writes `session`, `call_end`, `session_end` and the reference, and a wrapper that writes the seal.
+In order: the schema (`heads` and `records` on `run_end`, `session` on `tool_call`, the `call_end` and `session_end` kinds) and both verifiers (`agentrust_trace.behavior` and `verifyRun`) with vectors for each new code; the appraisal and the two levels in both, with vectors for each outcome and finding (for the transcript, three: an admitted transcript that matches; one that is not the committed transcript, where the check is not made and `refuse_on_record` does not refuse; and an admitted one whose entries contradict the `call_end` blocks, which is `transcript_differs`); the registry's definition for `behavior-trace`; then producers, a gateway that writes `session`, `call_end`, `session_end` and the reference, and a wrapper that writes the seal.
