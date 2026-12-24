@@ -593,7 +593,7 @@ check, just as a software-only record cannot pass a hardware-evidence check.
 Absent evidence MUST NOT be reported as a pass for a claim that requires it.
 A conformance result about record structure and self-consistency is not by
 itself an authenticated verification pass under this section.
-Conformance [Level 2](../conformance/docs/levels.md#level-2-transparency-anchoring)
+Conformance [Level 2](https://trace.agentrust-io.com/conformance/docs/levels/#level-2-transparency-anchoring)
 checks inclusion against a supplied receipt and entry but does not authenticate
 the public log or checkpoint. That result alone does not establish the
 independently authenticated anchoring required in step 6.
