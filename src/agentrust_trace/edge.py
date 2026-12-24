@@ -417,6 +417,7 @@ class LiveEdge:
         self._last = time.monotonic()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._last_heartbeat_error: str | None = None
         if chain.tip is not None:
             self._publish()
         elif timer and not chain.ended:
@@ -426,6 +427,12 @@ class LiveEdge:
                 target=self._run, name=f"heartbeat-{chain.edge}", daemon=True
             )
             self._thread.start()
+
+    @property
+    def last_heartbeat_error(self) -> str | None:
+        """Most recent background heartbeat error, even after a successful retry."""
+        with self._lock:
+            return self._last_heartbeat_error
 
     def append(
         self,
@@ -494,7 +501,19 @@ class LiveEdge:
                 if self.chain.ended:
                     return
                 if time.monotonic() - self._last >= self._every_seconds:
-                    self._beat()
+                    try:
+                        self._beat()
+                    except Exception as exc:
+                        self._last_heartbeat_error = str(exc)
+                        logger.warning("background heartbeat failed for %s", self.chain.edge,
+                                       exc_info=True)
+                        if self.chain.delivery_uncertain:
+                            # Retrying a sink with an unknown outcome could
+                            # reuse a sequence position. Stop visibly instead.
+                            return
+                        # Other failures occurred before delivery; wait a full
+                        # interval before trying again rather than spin.
+                        self._last = time.monotonic()
 
 
 def open_edge(
