@@ -327,7 +327,12 @@ class JsonlSink:
 class TipBoard:
     """Where the edges of one run share their tips: one file per edge in a
     directory, replaced atomically, so a heartbeat can name what the other edges
-    had written by then. A tip is published only after its block is on disk."""
+    had written by then. A tip is published only after its block is on disk.
+
+    Live edges use a run_id-specific subdirectory; unscoped legacy files are
+    not read by live edges. This is namespace isolation, not authentication of
+    the writer or a guarantee that two identical run_start blocks are unique.
+    """
 
     def __init__(self, directory: str | os.PathLike[str]) -> None:
         if not isinstance(directory, (str, os.PathLike)):
@@ -338,23 +343,34 @@ class TipBoard:
         except OSError as exc:
             raise ValueError(f"cannot use tips directory {str(self.directory)!r}: {exc}") from exc
 
-    def publish(self, edge: str, tip: str) -> None:
+    def _namespace(self, run_id: str | None) -> pathlib.Path:
+        # A digest's hex portion is a portable single path component.
+        if run_id is None:
+            return self.directory
+        if not isinstance(run_id, str) or not _DIGEST.fullmatch(run_id):
+            raise ValueError("run_id must be a canonical SHA-256 digest")
+        return self.directory / ("run-" + run_id[7:])
+
+    def publish(self, edge: str, tip: str, *, run_id: str | None = None) -> None:
         if edge not in EDGES or not isinstance(tip, str) or not _DIGEST.fullmatch(tip):
             raise ValueError("publish takes an edge name and a block digest")
-        target = self.directory / edge
-        temporary = self.directory / f".{edge}.{os.getpid()}.{threading.get_ident()}"
+        directory = self._namespace(run_id)
+        target = directory / edge
+        temporary = directory / f".{edge}.{os.getpid()}.{threading.get_ident()}"
         try:
+            directory.mkdir(parents=True, exist_ok=True)
             temporary.write_text(tip, encoding="ascii")
             os.replace(temporary, target)
         except OSError as exc:
             raise ValueError(f"cannot publish the {edge} tip: {exc}") from exc
 
-    def read(self) -> dict[str, str]:
-        """The tips published so far. A missing or unreadable tip is left out."""
+    def read(self, *, run_id: str | None = None) -> dict[str, str]:
+        """Tips in this namespace; a missing or unreadable tip is left out."""
+        directory = self._namespace(run_id)
         tips = {}
         for edge in EDGES:
             try:
-                tip = (self.directory / edge).read_text(encoding="ascii")
+                tip = (directory / edge).read_text(encoding="ascii")
             except (OSError, UnicodeError):
                 continue
             if _DIGEST.fullmatch(tip):
@@ -439,7 +455,8 @@ class LiveEdge:
 
     def peers(self) -> dict[str, str]:
         """The other edges' tips, as a heartbeat would name them now."""
-        tips = self._tips.read() if self._tips is not None else {}
+        tips = (self._tips.read(run_id=self.chain.run_id)
+                if self._tips is not None and self.chain.run_id is not None else {})
         tips.pop(self.chain.edge, None)
         if "wrapper" not in tips and self.chain.edge != "wrapper" and self.chain.run_id:
             tips["wrapper"] = self.chain.run_id
@@ -463,9 +480,9 @@ class LiveEdge:
         # The block is already written. A tip only lets other edges name it in
         # their heartbeats, so failing to share one is logged, not raised: the
         # caller must not treat a recorded block as unrecorded.
-        if self._tips is not None and self.chain.tip is not None:
+        if self._tips is not None and self.chain.tip is not None and self.chain.run_id is not None:
             try:
-                self._tips.publish(self.chain.edge, self.chain.tip)
+                self._tips.publish(self.chain.edge, self.chain.tip, run_id=self.chain.run_id)
             except ValueError:
                 logger.warning("could not share the %s tip", self.chain.edge, exc_info=True)
 
