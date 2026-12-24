@@ -4,14 +4,14 @@ babel==2.19.0 \
     --hash=sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b \
     --hash=sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27
     # via mkdocs-material
-backrefs==8.3.2 \
-    --hash=sha256:01ddab08306373127181fa2dcfeedc12e53d0e75bdeafacd47abce904e06ea34 \
-    --hash=sha256:11eee061c0c5886aed8396d8f6cf6ace80bc41e31903012af39c0415751042af \
-    --hash=sha256:1d9d792a7f1868fb2935408916f4515afc4e02456000d229b57983363712da38 \
-    --hash=sha256:30dea6686aaf96dfebb9ae788e23b0ca15213ea6ed92937fe10db703e53a9c49 \
-    --hash=sha256:4d8ab09ac3ab5929a4158f58c428bc4819e8666cc326d5ba1941c3852f01503e \
-    --hash=sha256:7a846ce7001087d7bcec9f24b22cf77605bc093efb3ccfcd1f53077722be2051 \
-    --hash=sha256:9f30c54b6540be7ac8f53eb0161facdc188f1a89c67c43952fd90c5c369e046a
+backrefs==8.3.3 \
+    --hash=sha256:2ae21e21912d3d0e0d10178624fd8ea070788b9040573fee6220b4faff536b03 \
+    --hash=sha256:6f8a17d3303bdb747ee506d035fd88c765c6adacca973f61c7b3c3f0bb4e9fda \
+    --hash=sha256:a0fd93af4a275bebd07ec91d6777a12122a9e15ec866546d2fb0e2d1e05064e7 \
+    --hash=sha256:a779bb55fb61925ad989ae34bef41c5fceafa146dc6da82f3966cf2447ef34ea \
+    --hash=sha256:acd8c9901e86da90dab889f6f0d7837335ffee79d9feada2c5d201c24f0320e6 \
+    --hash=sha256:bf5bf8f813456d7bf8890334559a7d926885bb67dfdb06279042fb3ed5b6f808 \
+    --hash=sha256:ccc0f0bc65435a6124f0e933837596a1a511e6b227dfc014da129d14ea6c1daa
     # via mkdocs-material
 beautifulsoup4==4.15.0 \
     --hash=sha256:288e3ca7d54b06f2ac191970bc275c1939cb46d450b255bf6718b04aa37ab4f7 \
@@ -215,17 +215,17 @@ ghp-import==2.1.0 \
     --hash=sha256:8337dd7b50877f163d4c0289bc1f1c7f127550241988d568c1db512c4324a619 \
     --hash=sha256:9c535c4c61193c2df8871222567d7fd7e5014d835f97dc7b7439069e2413d343
     # via mkdocs
-griffe==2.4.1 \
-    --hash=sha256:766123e26ec35b2ead63202e9e43ec309d876085d571b7df288256cd6fe4a3ef \
-    --hash=sha256:ca58ccdb1d8590ad062fad837a875dd704f94acf7a0104795a098a991ceaf728
+griffe==2.5.0 \
+    --hash=sha256:9007cb5415490e12cf09491e643e467bb7f2da3a6358483df62ef4ebde280c76 \
+    --hash=sha256:cd7ea1951dfa449fe251765ea5d27189540c3a42f634ec5b020ab3604e56fb2c
     # via -r requirements-docs.txt
-griffecli==2.4.1 \
-    --hash=sha256:1678938e7b75a0aa34d3e408d550707a192f5297c3005aa0f92660648c30bc0a \
-    --hash=sha256:6db9acad984990b08c833ab5ec73d5a604e317b2290074d04c91ca9e52d35a7b
+griffecli==2.5.0 \
+    --hash=sha256:8e7b3ce01c81c8908fe14a57357ffe9d401d66401f690b70a2a35a9b7694d1a6 \
+    --hash=sha256:e8a39dc10d420877f61f074d1b692c9a87dcc3083016847f055c789600e79986
     # via griffe
-griffelib==2.4.1 \
-    --hash=sha256:40c028dd2e623f464423f0e11e3c553158f1cf4f1368239a370534d73e1407ff \
-    --hash=sha256:76bc562f936ad1ce198d2cf6d0731bd5c92a7d934b69ef828ef22ee0ffdb62ce
+griffelib==2.5.0 \
+    --hash=sha256:585fde796d3766998962a7cf9b7f8c4764087b54d53d40a1100611456552c1c8 \
+    --hash=sha256:9b920dc4da5bcd5bd14b34a8bc5e757ac43f2b03e580836aaf393210fcec6375
     # via
     #   griffe
     #   griffecli
@@ -482,9 +482,9 @@ mkdocstrings==1.0.8 \
     # via
     #   -r requirements-docs.txt
     #   mkdocstrings-python
-mkdocstrings-python==2.0.11 \
-    --hash=sha256:12d9b8bb1ccdb160a220a771a169300b788e8af5ad6456a0b8aeabbb103d42b2 \
-    --hash=sha256:86ba14ea584a838e144b40d131b0780452e8abee57d90db6c84c9a9ac114c527
+mkdocstrings-python==2.0.12 \
+    --hash=sha256:e983ee49a59af73381ad53dac9a0b0beb298967165238d4b2f620f12e02c8667 \
+    --hash=sha256:e9d2a8dde9adb48351a76f026a5e3cccfacd83b300a255b1e683f7876be70fb7
     # via mkdocstrings
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
@@ -502,9 +502,9 @@ platformdirs==4.16.0 \
     --hash=sha256:95b650a05a7ff99a7b1dc618e19ae3fd4711431d0bd42fef3ece7d4014b6a2ef \
     --hash=sha256:b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18
     # via mkdocs-get-deps
-pygments==2.21.0 \
-    --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
-    --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
+pygments==2.21.1 \
+    --hash=sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6 \
+    --hash=sha256:53c6f74de0141a082ac434e208b3f467b4698804b75b40e5e1570f331b04243d
     # via mkdocs-material
 pymdown-extensions==11.0.2 \
     --hash=sha256:259910762019732caa1dfd76f3faa62c59f191d46573e80bcb1d13c0f675bbe5 \
@@ -614,9 +614,9 @@ soupsieve==2.10 ; python_full_version < '3.11.5' \
     --hash=sha256:49e9380d7d2905463583bafe285e818c7366a9ed7b3aee221c1ac79c905d8bc0 \
     --hash=sha256:8596eb8967d744174820280fa62b4542a2e955bfaccca73ed8a13c6eb8e9b502
     # via beautifulsoup4
-soupsieve==4.1.5 ; python_full_version >= '3.11.5' \
-    --hash=sha256:dc826c879da19a5f4bac5bc326dbf02972eaae9fb63da33737ffa176112e073e \
-    --hash=sha256:ecf116ecab8a6e45683751760e7b0808a830695ee0323ccb297bb25cb2f40646
+soupsieve==4.1.6 ; python_full_version >= '3.11.5' \
+    --hash=sha256:7bf8e1f92ffd3fffa5ed6e6bea5522ffebb7ea54e1d50e53552f3f5973bd6290 \
+    --hash=sha256:85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808
     # via beautifulsoup4
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
