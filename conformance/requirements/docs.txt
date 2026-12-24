@@ -4,14 +4,14 @@ babel==2.19.0 \
     --hash=sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b \
     --hash=sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27
     # via mkdocs-material
-backrefs==8.3.2 \
-    --hash=sha256:01ddab08306373127181fa2dcfeedc12e53d0e75bdeafacd47abce904e06ea34 \
-    --hash=sha256:11eee061c0c5886aed8396d8f6cf6ace80bc41e31903012af39c0415751042af \
-    --hash=sha256:1d9d792a7f1868fb2935408916f4515afc4e02456000d229b57983363712da38 \
-    --hash=sha256:30dea6686aaf96dfebb9ae788e23b0ca15213ea6ed92937fe10db703e53a9c49 \
-    --hash=sha256:4d8ab09ac3ab5929a4158f58c428bc4819e8666cc326d5ba1941c3852f01503e \
-    --hash=sha256:7a846ce7001087d7bcec9f24b22cf77605bc093efb3ccfcd1f53077722be2051 \
-    --hash=sha256:9f30c54b6540be7ac8f53eb0161facdc188f1a89c67c43952fd90c5c369e046a
+backrefs==8.3.3 \
+    --hash=sha256:2ae21e21912d3d0e0d10178624fd8ea070788b9040573fee6220b4faff536b03 \
+    --hash=sha256:6f8a17d3303bdb747ee506d035fd88c765c6adacca973f61c7b3c3f0bb4e9fda \
+    --hash=sha256:a0fd93af4a275bebd07ec91d6777a12122a9e15ec866546d2fb0e2d1e05064e7 \
+    --hash=sha256:a779bb55fb61925ad989ae34bef41c5fceafa146dc6da82f3966cf2447ef34ea \
+    --hash=sha256:acd8c9901e86da90dab889f6f0d7837335ffee79d9feada2c5d201c24f0320e6 \
+    --hash=sha256:bf5bf8f813456d7bf8890334559a7d926885bb67dfdb06279042fb3ed5b6f808 \
+    --hash=sha256:ccc0f0bc65435a6124f0e933837596a1a511e6b227dfc014da129d14ea6c1daa
     # via mkdocs-material
 beautifulsoup4==4.15.0 \
     --hash=sha256:288e3ca7d54b06f2ac191970bc275c1939cb46d450b255bf6718b04aa37ab4f7 \
@@ -614,9 +614,9 @@ soupsieve==2.10 ; python_full_version < '3.11.5' \
     --hash=sha256:49e9380d7d2905463583bafe285e818c7366a9ed7b3aee221c1ac79c905d8bc0 \
     --hash=sha256:8596eb8967d744174820280fa62b4542a2e955bfaccca73ed8a13c6eb8e9b502
     # via beautifulsoup4
-soupsieve==4.1.5 ; python_full_version >= '3.11.5' \
-    --hash=sha256:dc826c879da19a5f4bac5bc326dbf02972eaae9fb63da33737ffa176112e073e \
-    --hash=sha256:ecf116ecab8a6e45683751760e7b0808a830695ee0323ccb297bb25cb2f40646
+soupsieve==4.1.6 ; python_full_version >= '3.11.5' \
+    --hash=sha256:7bf8e1f92ffd3fffa5ed6e6bea5522ffebb7ea54e1d50e53552f3f5973bd6290 \
+    --hash=sha256:85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808
     # via beautifulsoup4
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
