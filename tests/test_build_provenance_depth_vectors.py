@@ -1,8 +1,7 @@
 """Depth-separating vectors for `build_provenance` verification (#50).
 
-§3.3 step 7 requires that "SLSA provenance resolves to a trusted builder" without saying
-how far a verifier walks. Three stopping points are all conformant today, and they are
-the `build_provenance.provenance_depth` values:
+§3.3 step 7 calls for at least `surface` and any deeper minimum the relying-party
+policy requires. §3.3.1 defines the three `build_provenance.provenance_depth` values:
 
 1. **`surface`**: `build_provenance.digest` matches the artifact, `builder` is trusted.
 2. **`builder`**: also resolve `provenance_uri` and check the attestation binds to

@@ -77,7 +77,13 @@ python generate_sample.py
 trace-tests verify --record sample-record.json --level 0
 ```
 
-Level 0 is for development records with no secure hardware. Level 1 requires the record to name a TEE (a trusted execution environment: a processor mode that keeps a program's memory sealed off and can report what code is running) and its measurement. Level 2 adds proof that the record was entered in a public transparency log.
+Level 0 is for development records with no secure hardware. Level 1 requires
+the record to name a TEE (a trusted execution environment: a processor mode
+that keeps a program's memory sealed off and can report what code is running)
+and its measurement. Level 2 checks inclusion against a supplied transparency
+receipt and registry entry (`--receipt` and `--entry`). This suite does not
+authenticate the public log or checkpoint; a relying party must check that
+separately before claiming independently verified anchoring.
 
 ## Run all levels
 

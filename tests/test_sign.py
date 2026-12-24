@@ -9,7 +9,13 @@ import types
 import pytest
 import rfc8785
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.utils import (
+    decode_dss_signature,
+    encode_dss_signature,
+)
 
 from agentrust_trace import (
     DEFAULT_ACCEPTED_PROFILES,
@@ -20,6 +26,7 @@ from agentrust_trace import (
     jwk_thumbprint,
     key_to_jwk,
     sign_record,
+    validate_json,
     verify_record,
 )
 from agentrust_trace.sign import _TRACE_PROFILE_V0_1
@@ -392,7 +399,22 @@ def test_verify_record_embedded_key_opt_in_warns():
     key = generate_key()
     record = sign_record(_fresh_record(), key)
     with pytest.warns(UserWarning, match="cnf.jwk"):
-        verify_record(record, allow_embedded_key=True)
+        diagnostic = verify_record(record, allow_embedded_key=True)
+    assert diagnostic.trusted_key_source == "record"
+    assert diagnostic.trusted_key_thumbprint == jwk_thumbprint(record["cnf"]["jwk"])
+
+
+def test_verify_record_key_source_reports_input_not_independent_trust():
+    key = generate_key()
+    record = sign_record(_fresh_record(), key)
+    embedded_key = record["cnf"]["jwk"]
+
+    # Passing the record's own key explicitly does not turn it into an
+    # independently established trust anchor. The source field reports only
+    # whether a key was supplied; the caller must check where it obtained it.
+    result = verify_record(record, embedded_key, allow_embedded_key=True)
+    assert result.trusted_key_source == "caller"
+    assert result.trusted_key_thumbprint == jwk_thumbprint(embedded_key)
 
 
 def test_verify_record_rejects_wrong_trusted_key():
@@ -577,6 +599,47 @@ def test_verify_record_rejects_non_okp_jwk():
     ec_jwk = {"kty": "EC", "crv": "P-256", "x": "abc", "y": "def"}
     with pytest.raises(ValueError, match="kty"):
         verify_record(record, ec_jwk)
+
+
+def test_base_embedded_form_rejects_genuine_es256_signature():
+    """JWT ES256 support does not define an ES256 top-level embedded form."""
+    ed25519_key = generate_key()
+    ed25519_record = sign_record(_fresh_record(), ed25519_key)
+    verify_record(ed25519_record, key_to_jwk(ed25519_key), now=ed25519_record["iat"])
+
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    public = ec_key.public_key().public_numbers()
+
+    def b64url(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    ec_jwk = {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": b64url(public.x.to_bytes(32, "big")),
+        "y": b64url(public.y.to_bytes(32, "big")),
+    }
+    record = _fresh_record()
+    record["cnf"] = {"jwk": ec_jwk}
+    body = rfc8785.dumps(record)
+    r, s = decode_dss_signature(ec_key.sign(body, ec.ECDSA(hashes.SHA256())))
+    record["signature"] = b64url(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+
+    # The ES256 JWK and raw JOSE r||s signature are genuine and structurally valid.
+    raw_signature = _b64url_decode(record["signature"])
+    assert len(raw_signature) == 64
+    ec_key.public_key().verify(
+        encode_dss_signature(
+            int.from_bytes(raw_signature[:32], "big"),
+            int.from_bytes(raw_signature[32:], "big"),
+        ),
+        body,
+        ec.ECDSA(hashes.SHA256()),
+    )
+    validate_json(record)
+
+    with pytest.raises(ValueError, match="kty"):
+        verify_record(record, ec_jwk, now=record["iat"])
 
 
 def test_verify_record_nonce_match():
@@ -984,10 +1047,10 @@ def test_vector_known_version_verifies_and_echoes_the_profile():
     assert isinstance(statement, VerificationResult)
     assert statement.profile == TRACE_PROFILE_V0_2
     assert statement.accepted_profiles == DEFAULT_ACCEPTED_PROFILES
-    # `trusted_key_thumbprint` is upstream's, and it is what `key_source` was reaching
-    # for before this branch was synced: the result names the key it verified against
-    # rather than leaving the reader to assume which one ran.
+    # The thumbprint names the key used for the signature check; source reports
+    # that the caller supplied it, without claiming the caller trusted it.
     assert statement.trusted_key_thumbprint == jwk_thumbprint(jwk)
+    assert statement.trusted_key_source == "caller"
 
 
 def test_vector_widening_to_an_unschemaed_profile_is_refused():
@@ -1076,17 +1139,10 @@ def test_verify_record_rejects_empty_accepted_profiles():
 
 
 def test_verification_statement_reports_check_coverage():
-    """The result distinguishes "checked and passed" from "never checked".
+    """The result reports revocation coverage and the key's input source.
 
-    This asserted four booleans this branch had added to a type of its own:
-    `key_source`, `freshness_checked`, `nonce_checked` and `revocation_checked`. None of
-    them is in #116, which asks for the profile and nothing else, and the branch was
-    synced onto a main where `VerificationResult` already reports revocation coverage
-    properly, as an outcome rather than a boolean. So the three that upstream does not
-    carry are gone rather than ported: they were scope this proposal never claimed, and
-    carrying them would have widened a #116 pull request by four fields nobody asked
-    for. What survives is the property they were reaching for, asserted against the
-    field upstream already ships.
+    Source is not a trust decision: a caller can pass the record's own key.
+    Freshness and nonce failures raise rather than becoming coverage booleans.
     """
     record, jwk = _record_with_profile(TRACE_PROFILE_V0_2)
 
@@ -1094,6 +1150,7 @@ def test_verification_statement_reports_check_coverage():
     # unproven rather than disproven, and the result has to say which of the two.
     offline = verify_record(record, jwk)
     assert offline.revocation.outcome == "no_check_performed"
+    assert offline.trusted_key_source == "caller"
 
     nonce_key = generate_key()
     with_nonce = _fresh_record()
@@ -1108,6 +1165,7 @@ def test_verification_statement_reports_check_coverage():
     )
     assert checked.revocation.outcome != "no_check_performed"
     assert checked.profile == TRACE_PROFILE_V0_2
+    assert checked.trusted_key_source == "caller"
 
 
 # --- the parameter's own type, not the shape inside it ------------------------
