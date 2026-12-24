@@ -45,13 +45,35 @@ TOOLS = [
 ]
 
 
-def _tee_report(attestation, provenance_jwk):
-    """Test double for a platform verifier that has authenticated these three facts."""
+def _tee_report(evidence, provenance_jwk):
+    """The report a platform verifier returns after authenticating *evidence* for a key."""
     return {
-        "platform": attestation["platform"],
-        "measurement": attestation["measurement"],
+        "platform": evidence["platform"],
+        "measurement": evidence["measurement"],
         "provenance_key_thumbprint": jwk_thumbprint(provenance_jwk),
     }
+
+
+def _evidence_verifier(evidence_by_thumbprint):
+    """Test double for a platform verifier that reads only its own evidence fixture.
+
+    The fixture maps an RFC 7638 key thumbprint to the platform and measurement the
+    relying party's authenticated evidence holds for that key. The verifier is called
+    with the provenance key and the verification time, so it cannot see, and cannot
+    echo, what the record claims.
+    """
+
+    def verify(provenance_jwk, _verification_time):
+        held = evidence_by_thumbprint[jwk_thumbprint(provenance_jwk)]
+        return _tee_report(held, provenance_jwk)
+
+    return verify
+
+
+def _tee_verifier_for(provenance_jwk, evidence):
+    """A verifier whose fixture holds *evidence* for *provenance_jwk* and nothing else."""
+    held = {"platform": evidence["platform"], "measurement": evidence["measurement"]}
+    return _evidence_verifier({jwk_thumbprint(provenance_jwk): held})
 
 
 def _artifact():
@@ -1239,13 +1261,14 @@ def test_the_verifier_accepts_authenticated_tee_evidence_bound_to_the_key(format
         _record(format=format, kind="tee-attested", attestation=attestation), key
     )
     calls = []
+    from_evidence = _tee_verifier_for(trusted, attestation)
 
-    def verify_platform(signed_attestation, provenance_jwk):
-        calls.append((signed_attestation, provenance_jwk))
-        return _tee_report(signed_attestation, provenance_jwk)
+    def verify_platform(provenance_jwk, verification_time):
+        calls.append(provenance_jwk)
+        return from_evidence(provenance_jwk, verification_time)
 
     verify_record(signed, trusted, tee_verifier=verify_platform)
-    assert calls == [(attestation, signed["cnf"]["jwk"])]
+    assert calls == [trusted]
 
 
 @pytest.mark.parametrize("kind", ["publisher-asserted", "observer-attested"])
@@ -1253,7 +1276,7 @@ def test_non_tee_records_do_not_invoke_the_tee_verifier(kind: str) -> None:
     key = generate_key()
     signed = sign_record(_record(kind=kind), key)
 
-    def unexpected(_attestation, _jwk):
+    def unexpected(_jwk, _verification_time):
         raise AssertionError("non-TEE records have no platform evidence to verify")
 
     verify_record(signed, key_to_jwk(key), tee_verifier=unexpected)
@@ -1267,16 +1290,17 @@ def test_tee_verifier_gets_copies_of_its_arguments() -> None:
     signed = sign_record(_record(kind="tee-attested", attestation=attestation), key)
     signed_attestation = signed["attestation"].copy()
     signed_jwk = signed["cnf"]["jwk"].copy()
+    trusted_before = trusted.copy()
     report = _tee_report(attestation, trusted)
 
-    def verifier(received_attestation, received_jwk):
-        received_attestation.clear()
+    def verifier(received_jwk, _verification_time):
         received_jwk.clear()
         return report
 
     verify_record(signed, trusted, tee_verifier=verifier)
     assert signed["attestation"] == signed_attestation
     assert signed["cnf"]["jwk"] == signed_jwk
+    assert trusted == trusted_before
 
 
 def test_non_callable_tee_verifier_is_rejected_as_invalid_configuration() -> None:
@@ -1311,7 +1335,7 @@ def test_tee_verifier_report_must_match_the_signed_claim_and_key(
     report[member] = substitute
 
     with pytest.raises(ProvenanceError, match=message):
-        verify_record(signed, trusted, tee_verifier=lambda _attestation, _jwk: report)
+        verify_record(signed, trusted, tee_verifier=lambda _jwk, _verification_time: report)
 
 
 @pytest.mark.parametrize(
@@ -1340,7 +1364,7 @@ def test_tee_verifier_requires_an_unambiguous_complete_report(report: object) ->
     )
 
     with pytest.raises(ProvenanceError, match="tee_verifier must return"):
-        verify_record(signed, trusted, tee_verifier=lambda _attestation, _jwk: report)
+        verify_record(signed, trusted, tee_verifier=lambda _jwk, _verification_time: report)
 
 
 def test_tee_verifier_failure_is_closed_and_does_not_leak_its_message() -> None:
@@ -1354,7 +1378,7 @@ def test_tee_verifier_failure_is_closed_and_does_not_leak_its_message() -> None:
         key,
     )
 
-    def unavailable(_attestation, _jwk):
+    def unavailable(_jwk, _verification_time):
         raise ConnectionError("private verifier endpoint details")
 
     with pytest.raises(ProvenanceError, match="raised ConnectionError") as exc_info:
@@ -1373,7 +1397,7 @@ def test_tee_verifier_cannot_change_signed_facts_during_verification() -> None:
         key,
     )
 
-    def verifier(_attestation, provenance_jwk):
+    def verifier(provenance_jwk, _verification_time):
         signed["attestation"]["measurement"] = OTHER_DIGEST
         return {
             "platform": "intel-tdx",
@@ -1397,14 +1421,107 @@ def test_an_unauthenticated_record_never_reaches_the_tee_verifier() -> None:
     )
     signed["publisher"] = "did:web:attacker.example"
     calls = []
+    from_evidence = _tee_verifier_for(trusted, {"platform": "intel-tdx", "measurement": DIGEST})
 
-    def verifier(attestation, provenance_jwk):
-        calls.append((attestation, provenance_jwk))
-        return _tee_report(attestation, provenance_jwk)
+    def verifier(provenance_jwk, verification_time):
+        calls.append((provenance_jwk, verification_time))
+        return from_evidence(provenance_jwk, verification_time)
 
     with pytest.raises(ProvenanceError, match="signature does not verify"):
         verify_record(signed, trusted, tee_verifier=verifier)
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("claimed", "message"),
+    [
+        ({"platform": "intel-tdx", "measurement": OTHER_DIGEST}, "different measurement"),
+        ({"platform": "amd-sev-snp", "measurement": DIGEST}, "different platform"),
+        ({"platform": "amd-sev-snp", "measurement": OTHER_DIGEST}, "different platform"),
+    ],
+)
+def test_a_fabricated_tee_attested_record_is_refused_by_the_evidence(
+    claimed: dict, message: str
+) -> None:
+    """GHSA-9g4j-f64j-9jmw: a trusted key signs a TEE claim no hardware evidence supports.
+
+    The record is well-formed and correctly signed by the key the caller trusts. The
+    relying party's evidence for that key holds intel-tdx and DIGEST. A verifier that
+    was handed the record's own attestation could return it and pass; this one only
+    sees the key, so the fabricated values have to disagree with the evidence.
+    """
+    key = generate_key()
+    trusted = key_to_jwk(key)
+    verifier = _tee_verifier_for(trusted, {"platform": "intel-tdx", "measurement": DIGEST})
+
+    honest = sign_record(
+        _forged(
+            kind="tee-attested",
+            attestation={"platform": "intel-tdx", "measurement": DIGEST},
+        ),
+        key,
+    )
+    verify_record(honest, trusted, tee_verifier=verifier)
+
+    fabricated = sign_record(
+        _forged(
+            kind="tee-attested",
+            attestation={**claimed, "nonce": "abc123", "rim_uri": "https://example.com/rim"},
+        ),
+        key,
+    )
+    with pytest.raises(ProvenanceError, match=message):
+        verify_record(fabricated, trusted, tee_verifier=verifier)
+
+
+def test_a_tee_attested_record_with_no_evidence_for_its_key_is_refused() -> None:
+    """Evidence held for a different key does not vouch for this one."""
+    key = generate_key()
+    trusted = key_to_jwk(key)
+    attestation = {"platform": "intel-tdx", "measurement": DIGEST}
+    signed = sign_record(_forged(kind="tee-attested", attestation=attestation), key)
+    verifier = _tee_verifier_for(key_to_jwk(generate_key()), attestation)
+
+    with pytest.raises(ProvenanceError, match="raised KeyError"):
+        verify_record(signed, trusted, tee_verifier=verifier)
+
+
+def test_tee_verifier_receives_the_key_and_time_and_no_attestation_fields() -> None:
+    key = generate_key()
+    trusted = key_to_jwk(key)
+    attestation = {
+        "platform": "intel-tdx",
+        "measurement": DIGEST,
+        "rim_uri": "https://example.com/rim",
+        "nonce": "abc123",
+        "firmware_version": "1.55",
+    }
+    signed = sign_record(_forged(kind="tee-attested", attestation=attestation), key)
+    from_evidence = _tee_verifier_for(trusted, attestation)
+    calls = []
+
+    def verifier(*args, **kwargs):
+        calls.append((args, kwargs))
+        return from_evidence(*args)
+
+    pinned = signed["issued_at"] + 60
+    verify_record(signed, trusted, now=pinned, tee_verifier=verifier)
+    assert calls == [((trusted, pinned), {})]
+
+    received = rfc8785.dumps(calls[0][0][0]).decode()
+    for member in ("platform", "measurement", "rim_uri", "nonce", "firmware_version"):
+        assert member not in received
+    for value in attestation.values():
+        assert value not in received
+
+    calls.clear()
+    before = time.time()
+    verify_record(signed, trusted, tee_verifier=verifier)
+    after = time.time()
+    [((provenance_jwk, verification_time), kwargs)] = calls
+    assert provenance_jwk == trusted
+    assert kwargs == {}
+    assert before <= verification_time <= after
 
 
 @pytest.mark.parametrize("consumer", ["builder", "verifier"])
@@ -1433,7 +1550,9 @@ def test_attestation_shape_constraints(consumer, field, bad_value) -> None:
             return _record(kind="tee-attested", attestation=value)
         # Sign directly: a builder refusal must not mask a verifier bypass.
         signed = sign_record(_forged(kind="tee-attested", attestation=value), key)
-        return verify_record(signed, key_to_jwk(key), tee_verifier=_tee_report)
+        return verify_record(
+            signed, key_to_jwk(key), tee_verifier=_tee_verifier_for(key_to_jwk(key), value)
+        )
 
     consume(attestation)
     with pytest.raises(ProvenanceError, match=field):

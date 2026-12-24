@@ -352,17 +352,21 @@ def _check_structure(
 
 def _verify_tee_evidence(
     attestation: dict[str, Any],
-    embedded_jwk: dict[str, Any],
+    trusted_jwk: dict[str, Any],
     trusted_thumbprint: str,
-    tee_verifier: Callable[[dict[str, Any], dict[str, Any]], Any] | None,
+    verification_time: float,
+    tee_verifier: Callable[[dict[str, Any], float], Any] | None,
 ) -> None:
     """Require an external verifier to authenticate and bind TEE evidence.
 
     The record carries only a publisher-authored ``RuntimeInfo`` shape. The verifier is
     caller-selected and obtains the quote or report, platform trust material, and reference
-    values from caller-controlled context. A successful report states which platform
-    measurement it authenticated and which provenance key that evidence binds; all three facts
-    must match the signed record and the caller's trusted key.
+    values from caller-controlled context. It is handed the trusted provenance key and the
+    verification time, never the signed ``attestation``: a verifier that could read the
+    claim could return it, and the comparison below would then check the claim against
+    itself. A successful report states which platform measurement it authenticated and
+    which provenance key that evidence binds; all three facts must match the signed record
+    and the caller's trusted key.
     """
     if tee_verifier is None:
         raise ProvenanceError(
@@ -372,7 +376,7 @@ def _verify_tee_evidence(
         )
 
     try:
-        report = tee_verifier(copy.deepcopy(attestation), copy.deepcopy(embedded_jwk))
+        report = tee_verifier(copy.deepcopy(trusted_jwk), verification_time)
     except Exception as exc:
         raise ProvenanceError(
             "tee_verifier could not authenticate the platform evidence: "
@@ -511,7 +515,7 @@ def verify_record(
     max_future_skew_seconds: int = 300,
     now: int | None = None,
     required_format: str | None = None,
-    tee_verifier: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
+    tee_verifier: Callable[[dict[str, Any], float], Any] | None = None,
 ) -> RevocationCheck:
     """Verify structure, signature, and required TEE evidence.
 
@@ -530,13 +534,21 @@ def verify_record(
     consistent, which is what a forged record is.
 
     ``tee_verifier`` is required for ``kind='tee-attested'`` and is not invoked for
-    other kinds. It is selected by the caller, invoked once after the signature and
-    trusted-key match succeed, and receives deep copies of the signed
-    ``attestation`` object and ``cnf.jwk``. It must authenticate platform evidence
-    outside this shape-only record and return exactly ``platform``, ``measurement``,
-    and ``provenance_key_thumbprint``. The first two must be the values extracted from
-    that evidence; the thumbprint names the provenance key the evidence binds. Every
-    value must match the signed record and caller-trusted key or verification fails.
+    other kinds. It is selected by the caller and invoked once, after the signature and
+    trusted-key match succeed, as ``tee_verifier(provenance_key_jwk, verification_time)``.
+    ``provenance_key_jwk`` is a deep copy of *trusted_jwk*, the key ``cnf.jwk`` was
+    just matched to by thumbprint. ``verification_time`` is the time this call checks
+    freshness at: *now* when given, otherwise the host clock, exactly as for
+    ``issued_at``. The verifier is deliberately not given the signed ``attestation``
+    (``platform``, ``measurement``, ``nonce``, ``rim_uri``): those are the claim under
+    test, and a verifier that echoes them back would pass any forged record. It must
+    locate and authenticate platform evidence the relying party holds, outside this
+    record, and return exactly ``platform``, ``measurement`` and
+    ``provenance_key_thumbprint``. The first two must be the values extracted from that
+    evidence. ``provenance_key_thumbprint`` names the provenance key the evidence binds,
+    as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding, the value
+    :func:`agentrust_trace.sign.jwk_thumbprint` returns. Every value must match the
+    signed record and the caller-trusted key or verification fails.
 
     The caller must choose the evidence source and supply the expected fresh
     challenge nonce independently of the record. The verifier must check freshness
@@ -713,7 +725,11 @@ def verify_record(
         # which platform and measurement this verification compares.
         signed_attestation = copy.deepcopy(record["attestation"])
         _verify_tee_evidence(
-            signed_attestation, embedded, trusted_thumbprint, tee_verifier
+            signed_attestation,
+            trusted_jwk,
+            trusted_thumbprint,
+            verification_time,
+            tee_verifier,
         )
 
     if revocation is not None:
