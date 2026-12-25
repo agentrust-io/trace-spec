@@ -163,15 +163,17 @@ when an appraisal actually happened.
 
 ## Levels
 
-Level 0 is a record signed in software. Level 1 adds checked hardware evidence, and Level 2 adds
-an entry in a public log (a SCITT transparency receipt). The table shows what each level
-asks of you and what it proves by itself.
+Level 0 is a record signed in software. Level 1 adds checked hardware evidence. For Level 2 the
+record names a SCITT transparency receipt by URI; the conformance check also needs the receipt
+and entry to prove inclusion relative to those supplied objects. It does not resolve the URI or
+authenticate a public log. Those are separate relying-party checks. The table shows what each
+level asks of you and what it proves by itself.
 
 | Level | What you pass                                    | `runtime.platform`    | Assurance this establishes on its own |
 | ----- | ------------------------------------------------ | ---------------------- | -------------------------------------- |
 | 0     | nothing extra                                    | `software-only`       | None claimed -- honestly unattested |
 | 1     | a `SandboxAttestation`                           | the attested platform | Record shape only. Real Level 1 assurance requires the supplied evidence to have been independently verified by your own attestation verifier before construction, *and* that verification to bind the record-signing key to the attested environment -- this adapter defines no such binding |
-| 2     | Level 1 plus `transparency=` a SCITT receipt URI | the attested platform | Same as Level 1, plus a transparency receipt -- the receipt does not itself verify the hardware evidence |
+| 2     | Level 1 plus `transparency=` a SCITT receipt URI | the attested platform | Same as Level 1, plus a receipt pointer. Inclusion requires the supplied receipt and entry; neither establishes hardware verification or an authenticated public log by itself |
 
 `transparency` defaults to `None`, which leaves the key out of the record. That is
 correct below Level 2: an unanchored record has no receipt to name.

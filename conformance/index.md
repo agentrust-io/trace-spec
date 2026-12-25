@@ -54,7 +54,7 @@ TRACE is an open format for signed receipts that say what an AI agent ran and wh
 
 </div>
 
-The [eight modules](docs/modules.md) each look at one part of a record: the envelope (the outer wrapper and its basic fields), the signature, the runtime (the hardware it says it ran on), the policy (the rules the agent ran under), the appraisal (a verifier's verdict on the hardware evidence), the transcript (the log of tool calls), transparency (proof the record was entered in a public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
+The [eight modules](docs/modules.md) each look at one part of a record: the envelope (the outer wrapper and its basic fields), the signature, the runtime (the hardware it says it ran on), the policy (the rules the agent ran under), the appraisal (a verifier's verdict on the hardware evidence), the transcript (the log of tool calls), transparency (inclusion relative to a supplied receipt and entry, not authentication of a public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
 
 ```bash
 pip install agentrust-trace-tests
@@ -105,7 +105,7 @@ The table uses the specification's own terms. Each module's page explains them.
 | Policy | `TR-POL` | Bundle hash, enforcement mode, TEE binding |
 | Appraisal | `TR-APR` | Appraisal status, verifier URI, policy reference, timestamp, and platform measurement equality |
 | Transcript | `TR-TXN` | Tool-call transcript hash binding (required for Level 2 checks) |
-| Transparency | `TR-ANC` | SCITT receipt URI, inclusion proof |
+| Transparency | `TR-ANC` | Receipt URI and inclusion against the supplied receipt and entry; named-entry and log authentication are separate |
 | Provenance | `TR-SCA` | SLSA level, builder URI, digest format |
 
 The suite tracks [TRACE Spec v0.2](https://trace.agentrust-io.com). See [Changelog](CHANGELOG.md) for what moved between suite versions.
