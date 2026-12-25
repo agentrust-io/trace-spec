@@ -25,6 +25,19 @@ LEAF_PREFIX = b"\x00"
 NODE_PREFIX = b"\x01"
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")  # fullmatch: $ admits a trailing newline
 
+
+def _has_surrogate(text: str) -> bool:
+    """True when *text* holds a surrogate code point (U+D800..U+DFFF).
+
+    str.encode is a single C pass and refuses exactly those code points, so it
+    stays fast on a claim of several megabytes where a per-character test does not.
+    """
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
 __all__ = [
     "InclusionError",
     "canonical_claim_bytes",
@@ -61,7 +74,7 @@ def _outside_profile(value: Any) -> str | None:
         if isinstance(v, bool) or v is None:
             continue
         if isinstance(v, str):
-            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):
+            if _has_surrogate(v):
                 return "unpaired UTF-16 surrogate"
             continue
         if isinstance(v, int):
@@ -76,7 +89,7 @@ def _outside_profile(value: Any) -> str | None:
             for k in v:
                 if not isinstance(k, str):
                     return f"non-string object key of type {type(k).__name__}"
-                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in k):
+                if _has_surrogate(k):
                     return "unpaired UTF-16 surrogate in object key"
             active.add(obj_id)
             stack.append((v, True))
@@ -133,9 +146,8 @@ def verify_inclusion(
 
     RFC 9162 section 2.1.3.2 inclusion-proof verification over an RFC 6962 tree.
     """
-    if not isinstance(leaf_index, int) or isinstance(leaf_index, bool):
-        return False
-    if not isinstance(leaf_count, int) or isinstance(leaf_count, bool):
+    # Exact int only, as the parsers require: a bool or an int subclass is not an index.
+    if type(leaf_index) is not int or type(leaf_count) is not int:
         return False
     if not 0 <= leaf_index < leaf_count <= MAX_SAFE_INT:
         return False
@@ -277,7 +289,7 @@ def parse_entry(entry: object) -> tuple[bytes, int, str, str]:
             raise InclusionError(
                 f"registry entry {key} must contain a character other than U+0020 SPACE"
             )
-        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in val):
+        if _has_surrogate(val):
             raise InclusionError(
                 f"registry entry {key} must not contain lone UTF-16 surrogates"
             )
