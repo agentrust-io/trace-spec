@@ -134,6 +134,18 @@ def test_verify_inclusion_refuses_out_of_range_indices_even_if_called_directly()
     assert verify_inclusion({}, 2**53, [sibling], 2**53 + 1, root) is False
 
 
+def test_verify_inclusion_takes_exact_integers_only_like_the_parsers() -> None:
+    class Index(int):
+        pass
+
+    sibling = bytes(32)
+    leaf = hashlib.sha256(b"\x00" + b"{}").digest()
+    root = hashlib.sha256(b"\x01" + sibling + leaf).digest()
+    assert verify_inclusion({}, 1, [sibling], 2, root) is True
+    for index, count in [(Index(1), 2), (1, Index(2)), (True, 2), (1, True)]:
+        assert verify_inclusion({}, index, [sibling], count, root) is False  # type: ignore[arg-type]
+
+
 # Past sys.get_int_max_str_digits() (4300 by default), so repr() or str() of it
 # raises a bare ValueError rather than the InclusionError callers catch.
 _OVERSIZED = 10**5000

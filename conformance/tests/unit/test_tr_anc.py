@@ -1,6 +1,7 @@
 """Unit tests for TR-ANC module."""
 
 import hashlib
+import threading
 from typing import Any
 
 import pytest
@@ -170,19 +171,35 @@ def test_surrogates_and_non_string_keys_raise_inclusion_error(
         canonical_claim_bytes(claim)
 
 
+def _assert_cycle_refused(claim: dict[str, Any]) -> None:
+    """Run in a thread so that a missing cycle check fails the test instead of hanging it."""
+    caught: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            canonical_claim_bytes(claim)
+        except BaseException as exc:  # noqa: BLE001 - the worker reports whatever it raised
+            caught.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout=2)
+    assert not worker.is_alive(), "canonical_claim_bytes did not return on a circular reference"
+    assert len(caught) == 1 and isinstance(caught[0], InclusionError)
+    assert "circular reference" in str(caught[0])
+
+
 def test_cyclic_claim_raises_inclusion_error_while_shared_acyclic_succeeds():
     shared = {"k": 1}
     assert canonical_claim_bytes({"a": shared, "b": shared}) == b'{"a":{"k":1},"b":{"k":1}}'
 
     cyc_dict: dict[str, Any] = {}
     cyc_dict["self"] = cyc_dict
-    with pytest.raises(InclusionError, match="circular reference"):
-        canonical_claim_bytes(cyc_dict)
+    _assert_cycle_refused(cyc_dict)
 
     cyc_list: list[Any] = []
     cyc_list.append(cyc_list)
-    with pytest.raises(InclusionError, match="circular reference"):
-        canonical_claim_bytes({"lst": cyc_list})
+    _assert_cycle_refused({"lst": cyc_list})
 
 
 @pytest.mark.parametrize(
