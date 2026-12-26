@@ -178,14 +178,19 @@ class Committer:
         return self.bytes(_jcs(value))
 
 
+class SinkDeliveryUncertainError(ValueError):
+    """The sink did not confirm delivery; this chain cannot be used again."""
+
+
 class EdgeChain:
     """One edge's chain within one run.
 
     ``append`` signs a block, checks it, hands it to *sink* and only then
     advances the chain, so a refused block leaves the chain as it was. If a
     sink raises, delivery is uncertain: the chain retains its last confirmed
-    tip and refuses further writes. A caller must investigate the sink rather
-    than retry the same sequence position. Safe to call from several threads.
+    tip and refuses further writes, even if the sink actually failed before
+    writing. A caller must investigate the sink rather than retry the same
+    sequence position. Safe to call from several threads.
     """
 
     def __init__(
@@ -244,7 +249,9 @@ class EdgeChain:
         """Sign, check and emit one block. Returns it."""
         with self._lock:
             if self._delivery_uncertain:
-                raise ValueError("sink outcome uncertain; investigate before starting a new chain")
+                raise SinkDeliveryUncertainError(
+                    "sink outcome uncertain; investigate before starting a new chain"
+                )
             if self._ended:
                 raise ValueError("the run has ended; nothing follows run_end")
             if kind == "run_start" and (self.edge != "wrapper" or self._seq != 0):
@@ -417,6 +424,7 @@ class LiveEdge:
         self._last = time.monotonic()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._heartbeat_error_lock = threading.Lock()
         self._last_heartbeat_error: str | None = None
         if chain.tip is not None:
             self._publish()
@@ -430,8 +438,11 @@ class LiveEdge:
 
     @property
     def last_heartbeat_error(self) -> str | None:
-        """Most recent background heartbeat error, even after a successful retry."""
-        with self._lock:
+        """Most recent background heartbeat error, even after a successful retry.
+
+        Reading the snapshot does not wait for a sink call to finish.
+        """
+        with self._heartbeat_error_lock:
             return self._last_heartbeat_error
 
     def append(
@@ -504,7 +515,8 @@ class LiveEdge:
                     try:
                         self._beat()
                     except Exception as exc:
-                        self._last_heartbeat_error = str(exc)
+                        with self._heartbeat_error_lock:
+                            self._last_heartbeat_error = str(exc) or type(exc).__name__
                         logger.warning("background heartbeat failed for %s", self.chain.edge,
                                        exc_info=True)
                         if self.chain.delivery_uncertain:
