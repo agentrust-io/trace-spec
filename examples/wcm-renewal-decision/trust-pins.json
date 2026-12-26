@@ -1,0 +1,37 @@
+{
+  "scope": "Fresh WCM demo public keys; no Custodian product records or keys; one operator",
+  "broker_public_key_b64url": "NcjTsnKSPeblj4_tJafxh5_UK-qmI60x6mco9y3dsww",
+  "broker_key_fingerprint": "sha256:d7d5a343e460f4905b1bf1bda7f3b073e5b872a30c274e098325c9e927bc9d3a",
+  "manifest_id": "sha256:469be1d22abe4e09229406363e885c668c602cedac020d1a94d87aa0bd3d5ae7",
+  "weights_hash": "sha256:ccdd79d791d0caed02a41cad73432f3e90841396b909954f8218f12ef28d2951",
+  "td_boot_measurement_profile": {
+    "profile": "wcm-demo/tdx-boot-measurements/v1",
+    "td_attributes_and_xfam": "0000001000000000e702060000000000",
+    "mrtd": "eea8b6a814569a52bd1e12f6b869bb2d9c0c8a7a43e658ffc3b42c199f116157ea7f04d359c7fdfd8ac483152cc13542",
+    "mrconfigid": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "mrowner": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "mrownerconfig": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "rtmrs": [
+      "7a15ca5d3b2b5132347a552586a1c3ee53b6b5acd7c1c0e2e175adc0018058326416389ef31faa3b99669e2fbe36acfe",
+      "965b54adf526d37237906189a31d9b058c39fac8909d9689e3340505aac4176deed2c2f3374b226304b23137d4832ae9",
+      "3bf89bac556023242c7feac22808b5129bfc34382a28f19d7579d91af1c1d6748c903da0c63b8d080ddbe36abe85bbf1",
+      "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ]
+  },
+  "td_boot_measurement_hash": "sha256:4c12fb8f86af84dc122b83443f1191360a91c89895ab3fb4d4c1ef43b7179377",
+  "intel_root_sha256": "sha256:267a851c8d10982685b5f219d9ac2600ba71463569a6541827c2dc9fe9d6d699",
+  "manifest_signers": [
+    {
+      "role": "builder",
+      "signer": "wcm-demo-publisher-not-model-author",
+      "key_id": "6abe5c2347ef323d0ef2f6dff39a7779b7151c7862abca5b65b8fd002fb5b893",
+      "public_key_b64url": "IwkhEfohadq2ndPiHXOB3dG2iXzNTyUvAs_HYol2W7c"
+    },
+    {
+      "role": "custodian",
+      "signer": "wcm-demo-custodian-role",
+      "key_id": "ba90e56a26375c0e7a195f579fee3a39491929ecbfdd44c313f3fe013b1b05df",
+      "public_key_b64url": "QsBBULF6whXAeKqxfd5sv1gG5vALqze2Ti5ht3g4Fao"
+    }
+  ]
+}

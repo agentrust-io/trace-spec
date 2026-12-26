@@ -6,6 +6,10 @@
 found in the description and diff, and what you changed because of it. See
 "Before a pull request is reviewed" in CONTRIBUTING.md. -->
 
+<!-- If this pull request builds on another open one, name it, keep this one a
+draft until that one has merged, and say which commits are this one's own. See
+"Pull requests that build on one another" in CONTRIBUTING.md. -->
+
 ## Type of change
 
 - [ ] Editorial (typo, link fix, clarification: no normative effect)

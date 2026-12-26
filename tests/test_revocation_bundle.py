@@ -22,6 +22,7 @@ import pytest
 from agentrust_trace import verify_record
 from dataclasses import FrozenInstanceError
 
+from agentrust_trace.platform_measurement import NOT_ATTEMPTED
 from agentrust_trace.revocation import NO_CHECK, VerificationResult, check_bundle
 from agentrust_trace.sign import jwk_thumbprint
 
@@ -46,6 +47,17 @@ def _run(doc: dict) -> VerificationResult:
         revocation_bundle=ctx["bundle"],
         trusted_bundle_keys=ctx["trusted_bundle_keys"],
     )
+
+
+def test_verification_result_preserves_positional_constructor_layout() -> None:
+    """An added key-source field must not reinterpret existing positional inputs."""
+    result = VerificationResult(
+        NO_CHECK, "thumb", {}, NOT_ATTEMPTED, "test-profile", ("test-profile",)
+    )
+
+    assert result.profile == "test-profile"
+    assert result.accepted_profiles == ("test-profile",)
+    assert result.trusted_key_source == "caller"
 
 
 # ---- the vectors --------------------------------------------------------------
@@ -337,7 +349,15 @@ def test_verification_result_is_immutable() -> None:
 # ---- the packaged schemas ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["trace-revocation.json", "trace-revocation-bundle.json"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "trace-revocation.json",
+        "trace-revocation-bundle.json",
+        "behavior-trace-block-experimental-v1.json",
+        "task-contract-experimental-v1.json",
+    ],
+)
 def test_packaged_revocation_schema_is_byte_identical_to_its_source(name: str) -> None:
     source = (ROOT / "schema" / name).read_bytes()
     packaged = (ROOT / "src" / "agentrust_trace" / "schema" / name).read_bytes()

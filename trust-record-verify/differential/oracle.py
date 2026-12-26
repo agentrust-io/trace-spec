@@ -67,6 +67,7 @@ MESSAGE_CODES: list[tuple[str, str]] = [
     ("signature is not valid base64url", "signature_malformed"),
     ("signature is not canonical base64url", "signature_malformed"),
     ("record does not conform to the TRACE v0.2 schema", "schema_invalid"),
+    ("measurement_mismatch", "measurement_mismatch"),
     ("verify_record requires a trusted key", "trusted_key_missing"),
     ("record has no cnf.jwk and no public key was supplied", "trusted_key_missing"),
     ("revocation status for key", "revocation_unavailable"),
@@ -214,12 +215,9 @@ def run_verify(case: dict[str, Any]) -> dict[str, Any]:
         "profile": result.profile,
         "accepted_profiles": list(result.accepted_profiles),
         "thumbprint": result.trusted_key_thumbprint,
-        # Which key verified the record. The result carries no such member, so
-        # this states it the way verify_record resolves it: the caller's key when
-        # one is passed, the record's own cnf.jwk otherwise. The TypeScript side
-        # reports what it used, and the two must agree even where the thumbprints
-        # would, as they do whenever the caller passes the key the record embeds.
-        "key_source": "caller" if options.get("trusted_key") is not None else "record",
+        # Both verifiers report the source of the signature-checking key. A
+        # caller-supplied key is not necessarily an independently trusted one.
+        "key_source": result.trusted_key_source,
         "revocation": {
             "outcome": result.revocation.outcome,
             "cause": result.revocation.cause,
