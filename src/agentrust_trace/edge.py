@@ -53,6 +53,10 @@ HEARTBEAT_EVERY_SECONDS = 10
 HEARTBEAT_EVERY_BLOCKS = 10
 
 
+class SinkDeliveryUncertainError(ValueError):
+    """The sink did not confirm delivery; this chain cannot be used again."""
+
+
 def identifier(value: str) -> tuple[str, bool]:
     """*value* itself when it is a block identifier, else ``sha256:`` of its UTF-8
     bytes; the flag says it was hashed, which the block marks as derived.
@@ -182,8 +186,11 @@ class EdgeChain:
     """One edge's chain within one run.
 
     ``append`` signs a block, checks it, hands it to *sink* and only then
-    advances the chain, so a refused block leaves the chain as it was. Safe to
-    call from several threads.
+    advances the chain, so a refused block leaves the chain as it was. If a
+    sink raises, delivery is uncertain: the chain retains its last confirmed
+    tip and refuses further writes, even if the sink actually failed before
+    writing. A caller must investigate the sink rather than retry the same
+    sequence position. Safe to call from several threads.
     """
 
     def __init__(
@@ -214,6 +221,12 @@ class EdgeChain:
         self._seq = 0
         self._tip: str | None = None
         self._ended = False
+        self._delivery_uncertain = False
+
+    @property
+    def delivery_uncertain(self) -> bool:
+        """Whether a sink failed without confirming whether it wrote a block."""
+        return self._delivery_uncertain
 
     @property
     def tip(self) -> str | None:
@@ -235,6 +248,10 @@ class EdgeChain:
     ) -> dict[str, Any]:
         """Sign, check and emit one block. Returns it."""
         with self._lock:
+            if self._delivery_uncertain:
+                raise SinkDeliveryUncertainError(
+                    "sink outcome uncertain; investigate before starting a new chain"
+                )
             if self._ended:
                 raise ValueError("the run has ended; nothing follows run_end")
             if kind == "run_start" and (self.edge != "wrapper" or self._seq != 0):
@@ -264,7 +281,14 @@ class EdgeChain:
                 raise ValueError(f"{kind} block refused at {where}: {errors[0].message}")
             digest = block_digest(signed)
             if self._sink is not None:
-                self._sink(signed)
+                try:
+                    self._sink(signed)
+                except BaseException:
+                    # A callable may have written before raising (e.g. fsync
+                    # failed). Even a retry of identical bytes can duplicate
+                    # this position. Do not infer rollback from an exception.
+                    self._delivery_uncertain = True
+                    raise
             self._seq += 1
             self._tip = digest
             if kind == "run_start":
