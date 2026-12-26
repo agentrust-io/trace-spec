@@ -54,7 +54,7 @@ TRACE is an open format for signed receipts that say what an AI agent ran and wh
 
 </div>
 
-The [eight modules](docs/modules.md) each look at one part of a record: the envelope (the outer wrapper and its basic fields), the signature, the runtime (the hardware it says it ran on), the policy (the rules the agent ran under), the appraisal (a verifier's verdict on the hardware evidence), the transcript (the log of tool calls), transparency (inclusion relative to a supplied receipt and entry, not authentication of a public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
+The [eight modules](docs/modules.md) each look at one part of a record: the envelope (the outer wrapper and its basic fields), the signature, the runtime (the hardware it says it ran on), the policy (the rules the agent ran under), the appraisal (a verifier's verdict on the hardware evidence), the transcript (the log of tool calls), transparency (whether the record is in the entry you supplied, not whether it is the named entry or in a real public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
 
 ```bash
 pip install agentrust-trace-tests

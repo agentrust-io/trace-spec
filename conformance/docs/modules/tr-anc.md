@@ -1,6 +1,6 @@
 # TR-ANC: Transparency
 
-Checks that the record was entered in a public, append-only log, so it cannot be quietly replaced later. TR-ANC-001 checks the link to the log entry. TR-ANC-002 uses a receipt and the registry entry you supply to prove, offline, that this exact record is in that entry. Both apply from Level 2.
+TR-ANC-001 checks that the record names a receipt by an HTTPS URI; it does not resolve that URI. TR-ANC-002 uses a receipt and the registry entry you supply to prove, offline, that this exact record is in that entry. It does not establish that the supplied entry is the named entry or that a real public log published it. Both apply from Level 2.
 
 ??? info "Technical detail: what the receipt proof covers"
     The log follows SCITT, the IETF format for transparency services. The receipt carries an
