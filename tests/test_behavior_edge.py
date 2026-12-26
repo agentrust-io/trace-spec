@@ -433,7 +433,7 @@ def test_a_heartbeat_follows_every_blocks_and_names_the_other_tips(tmp_path: pat
     assert beat["body"]["peers"] == {
         "wrapper": wrapper.chain.tip, "model-gateway": behavior.block_digest(model),
     }
-    assert board.read()["cmcp"] == behavior.block_digest(beat)
+    assert board.read(run_id=wrapper.chain.run_id)["cmcp"] == behavior.block_digest(beat)
     wrapper.append("run_end", {"outcome": "completed"})
     assert _verify(keys, blocks)["classification"] == "verified"
 
@@ -496,8 +496,10 @@ def test_a_tip_that_cannot_be_shared_does_not_fail_the_block(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _, blocks, board, _, live = _live_run(tmp_path, timer=False)
-    for f in board.directory.iterdir():
-        f.unlink()
+    for scoped in board.directory.iterdir():
+        for f in scoped.iterdir():
+            f.unlink()
+        scoped.rmdir()
     board.directory.rmdir()
     (tmp_path / "tips").write_text("now a file")
     block = live["cmcp"].append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
@@ -533,7 +535,9 @@ def test_open_edge_writes_where_the_run_file_says(tmp_path: pathlib.Path) -> Non
     live.append("tool_call", {"tool": "t", "args": C, "decision": "allow"})
     written = read_jsonl(run.blocks)
     assert [b["kind"] for b in written] == ["tool_call", "tool_call", "heartbeat"]
-    assert edge.TipBoard(run.tips).read() == {"cmcp": behavior.block_digest(written[-1])}
+    assert edge.TipBoard(run.tips).read(run_id=run.run_id) == {
+        "cmcp": behavior.block_digest(written[-1]),
+    }
 
 
 @pytest.mark.parametrize(
@@ -567,7 +571,7 @@ def test_a_live_edge_announces_itself_when_it_opens(tmp_path: pathlib.Path) -> N
     first = [b for b in blocks if b["edge"] == "cmcp"]
     assert [b["kind"] for b in first] == ["heartbeat"]
     assert first[0]["body"]["peers"] == {"wrapper": wrapper.chain.tip}
-    assert board.read()["cmcp"] == behavior.block_digest(first[0])
+    assert board.read(run_id=wrapper.chain.run_id)["cmcp"] == behavior.block_digest(first[0])
     for e in live.values():
         e.close()
     quiet = edge.LiveEdge(EdgeChain("sandbox", Ed25519PrivateKey.generate(), run_id=D1),
