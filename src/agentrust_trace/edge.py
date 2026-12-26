@@ -330,14 +330,17 @@ class TipBoard:
     had written by then. A tip is published only after its block is on disk.
 
     Live edges use a run_id-specific subdirectory; unscoped legacy files are
-    not read by live edges. This is namespace isolation, not authentication of
-    the writer or a guarantee that two identical run_start blocks are unique.
+    not read by live edges. Each run directory remains on disk until managed
+    by the operator. A scoped read warns once per board if legacy tips are
+    found. This is namespace isolation, not authentication of the writer or
+    a guarantee that two identical run_start blocks are unique.
     """
 
     def __init__(self, directory: str | os.PathLike[str]) -> None:
         if not isinstance(directory, (str, os.PathLike)):
             raise ValueError("directory must be a str or os.PathLike")
         self.directory = pathlib.Path(directory)
+        self._legacy_warning_emitted = False
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -367,6 +370,16 @@ class TipBoard:
     def read(self, *, run_id: str | None = None) -> dict[str, str]:
         """Tips in this namespace; a missing or unreadable tip is left out."""
         directory = self._namespace(run_id)
+        if run_id is not None and not self._legacy_warning_emitted:
+            # Advisory only: never read or admit legacy tips, and do not
+            # interrupt a scoped read if checking for old paths fails.
+            try:
+                legacy_present = any((self.directory / edge).exists() for edge in EDGES)
+            except OSError:
+                legacy_present = False
+            if legacy_present:
+                self._legacy_warning_emitted = True
+                logger.warning("unscoped legacy tips ignored; refresh all live-edge writers")
         tips = {}
         for edge in EDGES:
             try:
