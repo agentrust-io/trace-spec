@@ -31,7 +31,7 @@ Community updates and contributor highlights: [AgenTrust on LinkedIn](https://ww
 
 TRACE is an open format for signed receipts that say what an AI agent ran and what it did ([the terms, in plain English](https://agentrust-io.com/#plain-terms)). This suite checks one of those receipts, a TRACE record, against the specification, tells you the highest conformance level it reaches, and writes a report anyone can reproduce. A pass covers that one record and the evidence supplied with it; it does not show that a whole product meets every requirement of the specification.
 
-Eight modules, each a group of related checks, look at the envelope (the outer wrapper and its basic fields), signature, runtime (the hardware it says it ran on), policy (the rules the agent ran under), appraisal (a verifier's verdict on the hardware evidence), transcript (the log of tool calls), transparency (proof of entry in a public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
+Eight modules, each a group of related checks, look at the envelope (the outer wrapper and its basic fields), signature, runtime (the hardware it says it ran on), policy (the rules the agent ran under), appraisal (a verifier's verdict on the hardware evidence), transcript (the log of tool calls), transparency (whether the record is in the entry you supplied, not whether it is the named entry or in a real public log) and provenance (how the software was built). Read the [limitations](LIMITATIONS.md) to see what each result does and does not tell you.
 
 ## Quick start
 
@@ -104,7 +104,7 @@ remains an unsigned self-report; see [Known Limitations](LIMITATIONS.md).
 | Policy | `TR-POL` | Bundle hash, enforcement mode, TEE binding |
 | Appraisal | `TR-APR` | Appraisal status, verifier URI, policy reference, timestamp, and platform measurement equality |
 | Transcript | `TR-TXN` | Tool-call transcript hash binding (required for Level 2 checks) |
-| Transparency | `TR-ANC` | SCITT receipt URI, inclusion proof |
+| Transparency | `TR-ANC` | Receipt URI and inclusion against the supplied receipt and entry; named-entry and log authentication are separate |
 | Provenance | `TR-SCA` | SLSA level, builder URI, digest format |
 
 ## Resources
