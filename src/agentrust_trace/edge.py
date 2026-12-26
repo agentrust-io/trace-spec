@@ -53,6 +53,10 @@ HEARTBEAT_EVERY_SECONDS = 10
 HEARTBEAT_EVERY_BLOCKS = 10
 
 
+class SinkDeliveryUncertainError(ValueError):
+    """The sink did not confirm delivery; this chain cannot be used again."""
+
+
 def identifier(value: str) -> tuple[str, bool]:
     """*value* itself when it is a block identifier, else ``sha256:`` of its UTF-8
     bytes; the flag says it was hashed, which the block marks as derived.
@@ -176,10 +180,6 @@ class Committer:
         """Commit to a JSON value in its RFC 8785 form, so equal values (key order and
         number spelling aside) give equal commitments."""
         return self.bytes(_jcs(value))
-
-
-class SinkDeliveryUncertainError(ValueError):
-    """The sink did not confirm delivery; this chain cannot be used again."""
 
 
 class EdgeChain:
