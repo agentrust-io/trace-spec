@@ -178,14 +178,19 @@ class Committer:
         return self.bytes(_jcs(value))
 
 
+class SinkDeliveryUncertainError(ValueError):
+    """The sink did not confirm delivery; this chain cannot be used again."""
+
+
 class EdgeChain:
     """One edge's chain within one run.
 
     ``append`` signs a block, checks it, hands it to *sink* and only then
     advances the chain, so a refused block leaves the chain as it was. If a
     sink raises, delivery is uncertain: the chain retains its last confirmed
-    tip and refuses further writes. A caller must investigate the sink rather
-    than retry the same sequence position. Safe to call from several threads.
+    tip and refuses further writes, even if the sink actually failed before
+    writing. A caller must investigate the sink rather than retry the same
+    sequence position. Safe to call from several threads.
     """
 
     def __init__(
@@ -244,7 +249,9 @@ class EdgeChain:
         """Sign, check and emit one block. Returns it."""
         with self._lock:
             if self._delivery_uncertain:
-                raise ValueError("sink outcome uncertain; investigate before starting a new chain")
+                raise SinkDeliveryUncertainError(
+                    "sink outcome uncertain; investigate before starting a new chain"
+                )
             if self._ended:
                 raise ValueError("the run has ended; nothing follows run_end")
             if kind == "run_start" and (self.edge != "wrapper" or self._seq != 0):
