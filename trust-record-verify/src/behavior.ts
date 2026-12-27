@@ -1,7 +1,7 @@
 /**
  * Verify behavior-trace blocks (docs/rfcs/behavior-trace.md).
  *
- * Experimental. Implements the same rules as prototype/behavior_trace.py.
+ * Experimental. Implements the same rules as agentrust_trace.behavior.
  * Section 6 of the RFC says how the two are held to each other.
  *
  * Bad configuration (`pinnedKeys`, a non-array `blocks`) throws a
@@ -92,7 +92,7 @@ function signingBytes(block: Record<string, unknown>): Uint8Array {
 type Pinned = Map<string, Map<string, CryptoKey>>;
 
 /** Map edge -> kid -> key. Refuses a malformed key set up front. */
-async function pinnedIndex(pinnedKeys: unknown): Promise<Pinned> {
+export async function pinnedIndex(pinnedKeys: unknown): Promise<Pinned> {
   if (!isPlainObject(pinnedKeys)) {
     fail("invalid_argument", "pinnedKeys must map an edge name to a list of JWKs");
   }

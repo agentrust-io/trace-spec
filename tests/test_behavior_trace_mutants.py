@@ -23,7 +23,7 @@ import pytest
 from tests.test_trust_record_verify_citations_and_platform import PACKAGE, _ensure_built
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PROTOTYPE = ROOT / "prototype" / "behavior_trace.py"
+PROTOTYPE = ROOT / "src" / "agentrust_trace" / "behavior.py"
 VECTORS = sorted((ROOT / "examples" / "behavior-trace").glob("*.json"))
 
 # name: (python old, python new, typescript old, typescript new, vectors that must catch it)

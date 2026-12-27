@@ -171,8 +171,26 @@ def behavior_trace() -> list[Vector]:
                  lambda e: e["classification"], lambda e: list(e["codes"]))
 
 
+def task_contract() -> list[Vector]:
+    """One boundary per code; `tests/test_task_contract.py` runs every vector."""
+    return _load("task-contract",
+                 lambda e: e["classification"], lambda e: list(e["codes"]))
+
+
+def signals() -> list[Vector]:
+    """A rejected run's codes, or the rules that fired on a run that verified, so each
+    rule needs two vectors; `tests/test_signals.py` runs every vector."""
+    def codes(e):
+        if e["signals"] is None:
+            return list(e["verification"]["codes"])
+        return sorted({f["signal"] for f in e["signals"]})
+    return _load("signals", lambda e: e["verification"]["classification"], codes)
+
+
 SETS = {
+    "signals": (signals, None),
     "behavior-trace": (behavior_trace, None),
+    "task-contract": (task_contract, None),
     "build-provenance-depth": (build_provenance_depth, _depth_boundary),
     "reproducibility-claim": (reproducibility_claim, None),
     "platform-measurement-appraisal": (platform_measurement_appraisal, None),
@@ -312,6 +330,11 @@ MEASURED_ELSEWHERE = {
                         "which examples/runtime-evidence/test_appraisal.py runs in the "
                         "dedicated runtime-evidence job against agent-manifest's verifier "
                         "at a pinned commit",
+    # The fragment, decision, bindings and pins form one example. Individual
+    # files have no Trust Record accept/reject outcome.
+    "wcm-renewal-decision": "tests/test_wcm_renewal_decision.py, which checks the "
+                            "reference schema, three hashes and decision signature "
+                            "and runs the README check on matching and altered inputs",
     # Not loadable here: every record in this set is a valid Trust Record, and the
     # cases differ only in what the reference resolves to in a separate CHAP log,
     # so there is no per-file accept/reject outcome for the criteria to grade.

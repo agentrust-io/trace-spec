@@ -74,6 +74,66 @@ reported as unresolved, which is a different answer from "no appraisal".
 The rule §3.3.2 gives receipts applies: unverified, not invalid. The cited bytes are
 the cited bytes; whether the named issuer signed them is not established.
 
+## Does the finding apply to my inputs?
+
+Suppose a caller has a new build of the same deliverable. The issuer's signature
+on the old `pass` still verifies. Which build does the finding name?
+
+Here is one caller policy for replaying these fixtures. Start with the caller's own
+manifest and criteria, illustrated by [`context.json`](context.json). Taking them
+from the resolved appraisal would make the comparison circular.
+
+1. Verify the record with `trace_signer_jwk` from `expected.json`, at Unix time
+   `1790010060`, with a maximum age of 86400 seconds and future skew of 300 seconds.
+   This is exactly the age limit for these records. Stop if verification fails.
+2. Use the store named for the case and the configured issuer keys. Keep the separate
+   findings above. Only an `appraisal-verified` object can supply a finding here.
+3. Compare the signed subject with the caller's deliverable and the signed condition
+   with the caller's criteria. For each, compare the identifier and the SHA-256 of
+   the RFC 8785 encoding of the complete corresponding value in the caller's context.
+
+| Case | Change to caller inputs | Issuer finding for those inputs |
+|---|---|---|
+| `01` | None | `pass` |
+| `01` | Set the first file's `sha256` to 64 zeros | None |
+| `01` | Append `the build is reproducible` to the criteria | None |
+| `02` | None | None (altered object) |
+| `03` | None | `fail` |
+| `04` | None | None (unresolved) |
+| `05` | None | None (issuer key unavailable) |
+
+Each row starts afresh. Both changes keep the identifiers and all signed bytes
+fixed. The appraisal still verifies in both rows. None means this reference
+and store supply no verified finding for the requested inputs. Only `03`
+supplies a verified `fail` in this table.
+
+Two controls stop at step 1 on `01`: advance the clock by one second, or supply
+the appraisal issuer's public key in place of the record signer's key.
+This example adds no TRACE verification rule and does not rerun the build.
+
+## Draft idea for further study
+
+Could knowing a finding for the matching inputs help predict a retry?
+A verified `fail` could be followed by a retry or a request for review.
+These fixtures contain no observations of what the agent did next.
+
+One possible experiment would pause the agent and its task clock at the first
+completed check in each task (`t0`). Freeze only what was visible then. Before
+resuming, record the probability that the first of three actions in
+`(t0, t0 + 30 seconds]` will be a retry. An independent observer records attempts
+by that agent to rerun the check, request review or finish the task.
+
+Ignore other actions. Label a retry first `1`, regardless of success. Label a
+review request first, a finish first or a fully observed window with none of
+the three attempts `0`. A recorded finish ends the task. If observation is lost
+before the answer is known or the first attempt is ambiguous, label it `unknown`.
+
+This idea needs further study. For example, losing the last few seconds can
+hide silence more often than a quick retry. Compare forecasts with and without
+the finding only on later tasks with observation through the full window or
+recorded task end, and investigate selective loss before drawing conclusions.
+This draft makes no claim about accuracy or TRACE conformance.
+
 ## Running the checks
 
 ```

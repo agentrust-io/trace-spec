@@ -1,0 +1,40 @@
+{
+  "description": "a signed contract pins a noncanonical wrapper key",
+  "contract": {
+    "v": "agentrust-task-contract/experimental-v1",
+    "requester": {
+      "id": "workload:ci-runner",
+      "key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+      }
+    },
+    "task": {
+      "statement_commitment": "sha256:6293376e02d47f03fb90904865d70bedc582f586bc59f9cd6f316f0747b50d18"
+    },
+    "edge_keys": {
+      "wrapper": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "___________________________________________"
+        }
+      ]
+    },
+    "tier": "quick",
+    "sig": {
+      "alg": "Ed25519",
+      "kid": "mrP1LMmqwUTw4bhtOsSqHlVO_6NAE9PncYFB8X9oado",
+      "value": "iwBiB9fV8931Q3AjcH0z0R3_a2UMEKac-LiVihmyq1b-6hbwPPROXKOA8pzZ7T-2hAiF8hLAhcVyRXonkbA6BA"
+    }
+  },
+  "blocks": [],
+  "trusted_requesters": null,
+  "expected": {
+    "classification": "rejected",
+    "codes": [
+      "contract_schema_invalid"
+    ]
+  }
+}

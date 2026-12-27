@@ -98,10 +98,11 @@ a complete TRACE transcript.
 ## Implementation
 
 The `agentrust-trace-adapters` package exposes `OpenShellEvidence` and
-`build_openshell_record`. Assembling the evidence returns an unsigned Level 0
-record. Signing is a separate `agentrust_trace.sign_record` call, so collecting
-evidence and holding the signing key stay separate steps that a caller cannot
-mix up by accident.
+`build_openshell_record`. Assembling the evidence returns an unsigned TRACE-shaped
+claim. It cannot pass Level 0 conformance without a verifiable signature, and
+signing alone does not waive the other Level 0 checks. Signing is a separate
+`agentrust_trace.sign_record` call, so collecting evidence and holding the
+signing key stay separate steps that a caller cannot mix up by accident.
 
 See the runnable integration in
 [`agentrust-io/integrations`](https://github.com/agentrust-io/integrations/tree/main/integrations/openshell).

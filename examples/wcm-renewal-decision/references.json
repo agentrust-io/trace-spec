@@ -1,0 +1,10 @@
+{
+  "references": [
+    {
+      "rel": "authorized-intent",
+      "id": "sha256:c580c87de0903b46a986a48eb0e873d5437612ce6cdb04d763f489fc608400a0",
+      "resolver": "wcm-demo-archive-operator",
+      "digest": "sha256:586fcdb093c9a10784edc9bd2bdf8caf76b41bdcab64cd8d242bbaeee009200e"
+    }
+  ]
+}

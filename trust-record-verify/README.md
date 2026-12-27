@@ -18,7 +18,7 @@ a record without a Python runtime.
 import { verifyRecord } from "@agentrust-io/trust-record-verify";
 
 const result = await verifyRecord(record, {
-  trustedKey: issuerJwk,          // an Ed25519 public JWK the caller already trusts
+  trustedKey: issuerJwk,          // an Ed25519 public JWK trusted independently of the record
   maxAgeSeconds: 86400,           // section 3.2.2 default
   revocationBundle: bundle,       // optional, section 3.2.3
   trustedBundleKeys: [logJwk],
@@ -27,6 +27,7 @@ const result = await verifyRecord(record, {
 result.profile;                   // the record's eat_profile, accepted by this verifier
 result.acceptedProfiles;          // every profile this verifier accepts, in full (section 3.3)
 result.trustedKeyThumbprint;      // RFC 7638 thumbprint of the verifying key
+result.trustedKeySource;          // "caller" means the caller supplied the key
 result.revocation.outcome;        // "verified" | "unverified_for_revocation" | "no_check_performed"
 result.citations;                 // per-surface citation resolution outcomes (section 3.1.2)
 result.platformMeasurement;       // platform measurement appraisal outcome
@@ -37,12 +38,22 @@ has to be read: `revocation.outcome` is the verifier's appraisal input, and sect
 states that `unverified_for_revocation` and `no_check_performed` MUST NOT be reported as an
 affirming appraisal.
 
+`allowEmbeddedKey: true` is an explicit diagnostic mode when the caller has no
+independently trusted key. It checks the signature against the record's own
+`cnf.jwk` and returns `trustedKeySource: "record"`; that establishes internal
+consistency, not authenticated origin or a section 3.3 verification pass.
+The verifier cannot determine whether a key supplied as `trustedKey` came from
+an independent trust source or was copied from the incoming record. The caller
+must establish how it obtained and trusted that key before treating
+`trustedKeySource: "caller"` as evidence of authenticated origin.
+
 ## What it checks, and where each rule comes from
 
 | Check | Source |
 |---|---|
 | `eat_profile` is `tag:agentrust-io.com,2026:trace-v0.2`, and the v0.1 identifier is rejected rather than accepted | spec section 2, "the cutover is cutover, not coexistence" |
 | The record conforms to `schema/trace-claim.json`, Draft 2020-12, with `pattern` read as ECMA-262 and `format: uri` asserted | schema, and JSON Schema 2020-12 section 7 |
+| `appraisal.platform_measurement.measurement` exactly equals `runtime.measurement` | spec section 3.1.5 |
 | The signature is Ed25519 over the RFC 8785 form of the record with `signature` absent | spec section 3.2.2 |
 | The signature is canonical unpadded base64url: no padding, unused trailing bits zero | RFC 4648 sections 5 and 3.5 |
 | An integer outside the JCS safe range MUST be rejected rather than canonicalised | spec section 3.2.2, RFC 8785 Appendix B |
@@ -70,9 +81,30 @@ with codes. A bad `pinnedKeys` throws; bad blocks only ever become codes.
 Runs over 100,000 blocks throw unless you pass `{ maxBlocks }`; `null` lifts the limit.
 Bound the input's size in bytes before parsing it.
 
-It implements the same rules as `prototype/behavior_trace.py`. Section 6 of the RFC says
+It implements the same rules as `agentrust_trace.behavior`. Section 6 of the RFC says
 how the two are held to each other: the vectors in
 [`examples/behavior-trace/`](../examples/behavior-trace/) and a randomized comparison.
+
+## Task contracts (experimental)
+
+`verifyContractedRun(blocks, contract)` checks a run against the task contract it was
+started under, as [`docs/rfcs/task-contract.md`](../docs/rfcs/task-contract.md) describes:
+the requester's signature, the edge keys the contract pins, and that the run's `run_start`
+names the contract (and its manifest, if the contract names one). Pass
+`{ trustedRequesters }` to require a known requester key. `verifyContract(contract)` checks
+the contract alone. A bad contract or run only ever becomes codes.
+
+It implements the same rules as `agentrust_trace.contract`, held to it by the vectors in
+[`examples/task-contract/`](../examples/task-contract/).
+
+## Deviation signals (experimental)
+
+`runReport(blocks, contract)` verifies a run against its contract and lists the facts
+the rules in [`docs/rfcs/deviation-signals.md`](../docs/rfcs/deviation-signals.md)
+produce from it: a tool outside the contract's scope, a call off the plan, a repeated
+call, a run of failures, a budget percentage reached, a silent edge. Facts, never
+verdicts. A rejected run has no signals. It produces exactly what `agentrust_trace.signals`
+produces, held to it by the vectors in [`examples/signals/`](../examples/signals/).
 
 ## What it does not do
 
