@@ -244,3 +244,54 @@ def test_schema_finding_does_not_copy_nested_member_names() -> None:
     assert schema_findings and all(finding.failed() for finding in schema_findings)
     assert all(confidential_member_name not in finding.message for finding in schema_findings)
     assert all(finding.passed() for finding in results["TR-SIG"])
+
+
+@pytest.mark.parametrize("keyword", ["$ref", "$dynamicRef"])
+def test_unvisited_reference_inside_schema_list_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None], keyword: str
+) -> None:
+    # The absent optional member keeps instance validation from visiting this
+    # reference. Only preflight traversal through the anyOf list can catch it.
+    schema = _packaged_schema()
+    schema["properties"]["runtime"]["properties"]["rim_uri"] = {
+        "anyOf": [{"type": "string"}, {keyword: "#/$defs/missing-rim-uri"}]
+    }
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    use_schema_file(schema_path)
+    _assert_schema_resource_failure()
+
+
+@pytest.mark.parametrize("invalid_schema", [{"type": 17}, {"required": "missing"}])
+def test_invalid_schema_on_unvisited_branch_fails_closed(
+    tmp_path: Path, use_schema_file: Callable[[Path], None], invalid_schema: dict[str, Any]
+) -> None:
+    # Valid JSON is not necessarily a valid schema. The record omits rim_uri,
+    # so dropping check_schema would otherwise let these resources pass.
+    schema = _packaged_schema()
+    schema["properties"]["runtime"]["properties"]["rim_uri"] = invalid_schema
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    use_schema_file(schema_path)
+    _assert_schema_resource_failure()
+
+
+def test_schema_findings_sort_paths_independently_of_schema_property_order(
+    tmp_path: Path, use_schema_file: Callable[[Path], None]
+) -> None:
+    # jsonschema visits properties in insertion order (z, a, m). Require a, m,
+    # z in the report, so removing sorted() cannot pass accidentally.
+    schema = {"type": "object", "properties": {
+        name: {"type": "string"} for name in ("z", "a", "m")
+    }}
+    schema_path = tmp_path / "trace-claim.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    use_schema_file(schema_path)
+
+    findings = tr_schema.check({"z": 1, "a": 2, "m": 3})
+
+    assert [finding.message for finding in findings] == [
+        f"TR-ENV-007: schema violation: type constraint at /properties/{name}/type failed"
+        for name in ("a", "m", "z")
+    ]
+    assert all(finding.failed() for finding in findings)
