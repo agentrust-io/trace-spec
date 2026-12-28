@@ -9,7 +9,12 @@ Content (arguments, results, model requests and responses) never enters a block.
 It is committed with ``Committer``, an HMAC under a key drawn for the run: equal
 content gives equal commitments within the run, which the deviation signals
 need, while content cannot be guessed back without the key. Whoever holds the
-key and the content can show what a commitment stands for.
+key and the content can show what a commitment stands for. When the run file
+names a content file, the edge also keeps what it commits to there
+(``ContentLog``), for the run's owner; it never enters a block.
+
+An edge may state facts about itself (``ext``, such as its ``attestation``) in
+its heartbeats, and the wrapper in ``run_start``: signed, labelled ``asserted``.
 
 Errors are ValueError.
 """
@@ -25,6 +30,7 @@ import os
 import pathlib
 import re
 import secrets
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -44,9 +50,20 @@ COMMITMENT_KEY_BYTES = 32
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9._:/@+-]{1,256}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# The schema's ext: names, and at most this many. A string value is an
+# identifier or a commitment, and every commitment is an identifier too.
+_EXT_NAME = re.compile(r"[A-Za-z0-9._:/@+~-]{1,64}")
+_EXT_MAX = 32
+# Not following a link planted at a path the edge writes; Windows has no such flag.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# A FIFO in place of the content file must not block the edge. Linux never
+# blocks a read-write open of a FIFO (and fstat then refuses it); POSIX leaves
+# that open undefined, so O_NONBLOCK keeps it from blocking elsewhere.
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 _RUN_FILE_MEMBERS = frozenset({"run_id", "edge_key", "commitment_key", "blocks"})
-_RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips"})
+_RUN_FILE_OPTIONAL = frozenset({"heartbeat", "tips", "content"})
 _MAX_SAFE = 2**53 - 1
 #: Heartbeat defaults of the trust design; a task contract's ``heartbeat`` overrides them.
 HEARTBEAT_EVERY_SECONDS = 10
@@ -82,6 +99,8 @@ class RunContext:
     every_blocks: int = HEARTBEAT_EVERY_BLOCKS
     #: Where the run's edges share their tips, or None for none.
     tips: pathlib.Path | None = None
+    #: Where this edge keeps what it commits to, or None to keep nothing.
+    content: pathlib.Path | None = None
 
 
 def load_run_file(path: str | os.PathLike[str]) -> RunContext:
@@ -92,7 +111,8 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
          "commitment_key": "<unpadded base64url, at least 32 bytes>",
          "blocks": "<path the edge appends its blocks to>",
          "heartbeat": {"every_seconds": 10, "every_blocks": 10},   (optional)
-         "tips": "<directory the run's edges share tips in>"}      (optional)
+         "tips": "<directory the run's edges share tips in>",      (optional)
+         "content": "<file this edge keeps committed content in>"} (optional)
     """
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("path must be a str or os.PathLike")
@@ -111,7 +131,7 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
     ):
         raise ValueError(
             "run file must hold run_id, edge_key, commitment_key and blocks,"
-            " and optionally heartbeat and tips"
+            " and optionally heartbeat, tips and content"
         )
     if not isinstance(raw["run_id"], str) or not _DIGEST.fullmatch(raw["run_id"]):
         raise ValueError("run_id must be sha256:<64 hex>")
@@ -133,6 +153,9 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
     tips = raw.get("tips")
     if tips is not None and (not isinstance(tips, str) or not tips):
         raise ValueError("tips must be a path")
+    content = raw.get("content")
+    if content is not None and (not isinstance(content, str) or not content):
+        raise ValueError("content must be a path")
     return RunContext(
         run_id=raw["run_id"],
         edge_key=Ed25519PrivateKey.from_private_bytes(seed),
@@ -141,6 +164,7 @@ def load_run_file(path: str | os.PathLike[str]) -> RunContext:
         every_seconds=beat.get("every_seconds", HEARTBEAT_EVERY_SECONDS),
         every_blocks=beat.get("every_blocks", HEARTBEAT_EVERY_BLOCKS),
         tips=pathlib.Path(tips) if tips is not None else None,
+        content=pathlib.Path(content) if content is not None else None,
     )
 
 
@@ -159,23 +183,96 @@ def new_commitment_key() -> bytes:
 
 
 class Committer:
-    """Commits content under one run's key."""
+    """Commits content under one run's key. With *keep*, each committed value is
+    also handed to it with its commitment (see ContentLog)."""
 
-    def __init__(self, key: bytes) -> None:
+    def __init__(self, key: bytes, keep: Callable[[str, bytes], None] | None = None) -> None:
         if not isinstance(key, bytes) or len(key) < COMMITMENT_KEY_BYTES:
             raise ValueError(f"commitment key must be at least {COMMITMENT_KEY_BYTES} bytes")
         self._key = key
+        self._keep = keep
 
     def bytes(self, data: bytes) -> str:
         """Commit to *data* exactly as given, such as a request body on the wire."""
         if not isinstance(data, (bytes, bytearray)):
             raise ValueError("data must be bytes")
-        return "hmac-sha256:" + hmac.new(self._key, bytes(data), hashlib.sha256).hexdigest()
+        commitment = "hmac-sha256:" + hmac.new(self._key, bytes(data), hashlib.sha256).hexdigest()
+        if self._keep is not None:
+            self._keep(commitment, bytes(data))
+        return commitment
 
     def json(self, value: Any) -> str:
         """Commit to a JSON value in its RFC 8785 form, so equal values (key order and
         number spelling aside) give equal commitments."""
         return self.bytes(_jcs(value))
+
+
+class ContentLog:
+    """Keeps what an edge committed to, so the run's owner can see it later: one
+    JSON line per distinct commitment, ``{"commitment": ..., "data": <unpadded
+    base64url>}``, in a file created 0600. Anyone holding the run's commitment
+    key can check each line against the signed block that holds its commitment;
+    a line that does not match proves nothing and is not shown. A reader skips
+    blank lines and lines that are not JSON.
+
+    Each line is written whole in one append, on a line of its own: after a
+    write that stopped part way, the next starts a new line, so the fragment is
+    one unreadable line and the value is kept again.
+
+    The file is written only if, as opened, it is a regular file with one link;
+    on POSIX also only if it is the edge's own and no one else may read it, and
+    never through a symlink. On Windows there is no no-follow open and no owner
+    or mode to check: the file's protection is its directory's.
+
+    Keeping is best effort: a write that fails or is refused is logged and the
+    edge carries on, since the commitment in the block is the record and the
+    content only explains it.
+    """
+
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self._path = pathlib.Path(path)
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+
+    def keep(self, commitment: str, data: bytes) -> None:
+        with self._lock:
+            if commitment in self._seen:
+                return
+            line = json.dumps({"commitment": commitment,
+                               "data": base64.urlsafe_b64encode(data).decode().rstrip("=")})
+            try:
+                self._append(line.encode() + b"\n")
+            except (OSError, ValueError) as exc:  # ValueError: a path with a NUL
+                logger.warning("content log %s: could not keep content: %s", self._path, exc)
+                return
+            self._seen.add(commitment)
+
+    def _append(self, line: bytes) -> None:
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _NOFOLLOW | _NONBLOCK | _CLOEXEC
+        fd = os.open(self._path, flags, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("not a regular file with one link")
+            if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise OSError("not owner-only")
+            if info.st_size:
+                os.lseek(fd, -1, os.SEEK_END)
+                if os.read(fd, 1) != b"\n":  # a write stopped part way
+                    line = b"\n" + line
+            if os.write(fd, line) != len(line):
+                raise OSError("the line was written in part")
+        finally:
+            os.close(fd)
+
+
+def committer_for(run: RunContext) -> Committer:
+    """The committer an edge uses for *run*: keeping content when the run file
+    names a content file."""
+    if not isinstance(run, RunContext):
+        raise ValueError("run must be a RunContext")
+    log = ContentLog(run.content) if run.content is not None else None
+    return Committer(run.commitment_key, keep=log.keep if log else None)
 
 
 class EdgeChain:
@@ -273,9 +370,18 @@ class EdgeChain:
                 self._ended = True
             return signed
 
-    def heartbeat(self, peers: Mapping[str, str]) -> dict[str, Any]:
-        """Record the tips this edge has seen from its peers."""
-        return self.append("heartbeat", {"peers": dict(peers)})
+    def heartbeat(
+        self, peers: Mapping[str, str], ext: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Record the tips this edge has seen from its peers, and any *ext*
+        values the edge states about itself (labelled ``asserted``)."""
+        if not isinstance(peers, Mapping):
+            raise ValueError("peers must be a mapping")
+        ext = _ext(ext)
+        body: dict[str, Any] = {"peers": dict(peers)}
+        if ext:
+            body["ext"] = ext
+        return self.append("heartbeat", body, provenance=_asserted(ext))
 
 
 def start_run(
@@ -285,19 +391,65 @@ def start_run(
     manifest: str | None = None,
     sink: Sink | None = None,
     clock: Callable[[], int] | None = None,
+    ext: Mapping[str, Any] | None = None,
+    command: str | None = None,
 ) -> EdgeChain:
     """Open a run: the wrapper's chain, holding the run_start block.
 
-    *contract* and *manifest* are the digests the run is bound to. The run's id,
-    which every other edge needs, is ``chain.run_id`` afterwards.
+    *contract* and *manifest* are the digests the run is bound to; *command* is a
+    commitment to the agent's arguments (``Committer.json(argv)``). The run's id,
+    which every other edge needs, is ``chain.run_id`` afterwards. *ext* holds
+    what the wrapper states about itself, such as ``{"attestation": "none"}``,
+    labelled ``asserted``.
     """
     chain = EdgeChain("wrapper", key, run_id=None, sink=sink, clock=clock)
     # Only None means "not bound": any other value is checked by the schema, so a
     # run can never start silently unbound to a contract it was given.
-    bound = (("contract", contract), ("manifest", manifest))
-    body = {name: value for name, value in bound if value is not None}
-    chain.append("run_start", body)
+    bound = (("contract", contract), ("manifest", manifest), ("command", command))
+    body: dict[str, Any] = {name: value for name, value in bound if value is not None}
+    ext = _ext(ext)
+    if ext:
+        body["ext"] = ext
+    chain.append("run_start", body, provenance=_asserted(ext))
     return chain
+
+
+#: The ``ext`` member in which an edge states its attestation: ``none`` (keys
+#: made on this machine for the run, nothing attested), ``software-only``, or a
+#: platform such as ``tpm`` or ``sev-snp``. The edge's statement, not a proof.
+ATTESTATION = "attestation"
+
+
+def _ext(ext: Any) -> dict[str, Any] | None:
+    """*ext* checked by the schema's rules for ``ext``, now: so a bad statement is
+    refused where it is given, not in a heartbeat signed later on the edge's
+    timer thread. Names of up to 64 identifier characters or ``~``, at most 32;
+    each value an identifier, a commitment, a boolean or a count."""
+    if ext is None:
+        return None
+    if not isinstance(ext, Mapping):
+        raise ValueError("ext must be a mapping")
+    if len(ext) > _EXT_MAX:
+        raise ValueError(f"ext holds at most {_EXT_MAX} values")
+    for name, value in ext.items():
+        if not isinstance(name, str) or not _EXT_NAME.fullmatch(name):
+            raise ValueError("an ext name is 1 to 64 of A-Z a-z 0-9 . _ : / @ + ~ -")
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, str):
+            if _IDENTIFIER.fullmatch(value):
+                continue
+        elif isinstance(value, int) and 0 <= value <= _MAX_SAFE:
+            continue
+        raise ValueError(f"ext.{name} must be an identifier, a commitment, a boolean or a count")
+    return dict(ext) or None
+
+
+def _asserted(ext: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """Provenance for an edge's statements about itself: each one ``asserted``."""
+    if not ext:
+        return None
+    return {"/body/ext/" + k.replace("~", "~0").replace("/", "~1"): "asserted" for k in ext}
 
 
 class JsonlSink:
@@ -383,6 +535,7 @@ class LiveEdge:
         every_blocks: int = HEARTBEAT_EVERY_BLOCKS,
         tips: TipBoard | None = None,
         timer: bool = True,
+        ext: Mapping[str, Any] | None = None,
     ) -> None:
         if not isinstance(chain, EdgeChain):
             raise ValueError("chain must be an EdgeChain")
@@ -392,6 +545,8 @@ class LiveEdge:
         if tips is not None and not isinstance(tips, TipBoard):
             raise ValueError("tips must be a TipBoard or None")
         self.chain = chain
+        # What the edge states about itself, carried by every heartbeat.
+        self._ext = _ext(ext)
         self._every_seconds = every_seconds
         self._every_blocks = every_blocks
         self._tips = tips
@@ -432,6 +587,13 @@ class LiveEdge:
                     self._beat()
             return block
 
+    def update_ext(self, values: Mapping[str, Any]) -> None:
+        """Change what the edge states about itself from the next heartbeat on
+        (such as the policy bundle after a reload). Checked as ``ext`` is."""
+        given = _ext(values) or {}
+        with self._lock:
+            self._ext = _ext({**(self._ext or {}), **given})
+
     def beat(self) -> dict[str, Any] | None:
         """Write a heartbeat now. None once the chain has ended."""
         with self._lock:
@@ -453,7 +615,7 @@ class LiveEdge:
         self.beat()
 
     def _beat(self) -> dict[str, Any]:
-        block = self.chain.heartbeat(self.peers())
+        block = self.chain.heartbeat(self.peers(), self._ext)
         self._since_beat = 0
         self._last = time.monotonic()
         self._publish()
@@ -487,10 +649,12 @@ def open_edge(
     sink: Sink | None = None,
     clock: Callable[[], int] | None = None,
     timer: bool = True,
+    ext: Mapping[str, Any] | None = None,
 ) -> LiveEdge:
     """The live chain of *edge* in the run the wrapper described in *run*: blocks
     to ``run.blocks`` (or *sink*), heartbeats on its settings, tips shared in
-    ``run.tips``."""
+    ``run.tips``. Every heartbeat carries *ext*, what the edge states about
+    itself (such as its attestation), labelled ``asserted``."""
     if not isinstance(run, RunContext):
         raise ValueError("run must be a RunContext")
     chain = EdgeChain(
@@ -506,6 +670,7 @@ def open_edge(
         every_blocks=run.every_blocks,
         tips=TipBoard(run.tips) if run.tips is not None else None,
         timer=timer,
+        ext=ext,
     )
 
 
