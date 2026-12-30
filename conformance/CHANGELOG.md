@@ -21,6 +21,13 @@
 
 ### Changed
 
+- **Breaking: TR-ENV-007 checks the complete TRACE claim against the packaged
+  TRACE v0.2 schema at every conformance level (trace-spec #666).** A record that
+  previously passed Level 0 can now fail for a schema violation not covered by
+  the individual checks, such as a forbidden root member or an invalid JWK
+  extension value. Producers must make the claim schema-valid before
+  seeking conformance. Missing or invalid schema resources and unresolved
+  references fail closed; findings omit record-controlled values and member names.
 - **Breaking: Level 0 now rejects unsigned plain TRACE records (trace-spec #668).**
   TR-SIG-005 still reports a missing signature as `UNVERIFIED`, but the
   conformance policy counts it as a failure from Level 0. A record that
