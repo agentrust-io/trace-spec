@@ -25,6 +25,19 @@ LEAF_PREFIX = b"\x00"
 NODE_PREFIX = b"\x01"
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")  # fullmatch: $ admits a trailing newline
 
+
+def _has_surrogate(text: str) -> bool:
+    """True when *text* holds a surrogate code point (U+D800..U+DFFF).
+
+    str.encode is a single C pass and refuses exactly those code points, so it
+    stays fast on a claim of several megabytes where a per-character test does not.
+    """
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
 __all__ = [
     "InclusionError",
     "canonical_claim_bytes",
@@ -38,45 +51,56 @@ class InclusionError(ValueError):
     """The receipt is malformed, as opposed to proving nothing."""
 
 
-_SAFE_INT = 2**53 - 1
+MAX_SAFE_INT = (1 << 53) - 1
 
 
 def _outside_profile(value: Any) -> str | None:
     """Name the first value registry-anchor-v1 section 1 excludes, or None.
 
     Non-integer numbers (NaN and the infinities among them), integers outside
-    -(2**53 - 1) to 2**53 - 1, and unpaired UTF-16 surrogates are outside the
-    anchor-leaf profile: two implementations of the five serialization rules
-    write different bytes or cannot represent them, so a proof over them only
-    proves what Python's ``json.dumps`` wrote. Iterative, because the claim is
+    -(2**53 - 1) to 2**53 - 1, and unpaired UTF-16 surrogates (U+D800..U+DFFF)
+    are outside the anchor-leaf profile: two implementations of the serialization
+    rules write different bytes for them, so a proof over them only proves what
+    Python's ``json.dumps`` wrote. Iterative, because the claim is
     attacker-controlled and may be deep.
     """
-    stack = [value]
+    active: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(value, False)]
     while stack:
-        v = stack.pop()
+        v, exiting = stack.pop()
+        if exiting:
+            active.discard(id(v))
+            continue
         if isinstance(v, bool) or v is None:
             continue
         if isinstance(v, str):
-            try:
-                v.encode("utf-8")
-            except UnicodeEncodeError:
+            if _has_surrogate(v):
                 return "unpaired UTF-16 surrogate"
             continue
         if isinstance(v, int):
-            if not -_SAFE_INT <= v <= _SAFE_INT:
-                return f"integer {v} is outside the safe-integer range"
+            if not -MAX_SAFE_INT <= v <= MAX_SAFE_INT:
+                return "integer outside the safe-integer range -(2**53 - 1) to 2**53 - 1"
         elif isinstance(v, float):
             return f"non-integer number {v!r}"
         elif isinstance(v, dict):
+            obj_id = id(v)
+            if obj_id in active:
+                return "circular reference"
             for k in v:
-                if isinstance(k, str):
-                    try:
-                        k.encode("utf-8")
-                    except UnicodeEncodeError:
-                        return "unpaired UTF-16 surrogate in object key"
-            stack.extend(v.values())
+                if not isinstance(k, str):
+                    return f"non-string object key of type {type(k).__name__}"
+                if _has_surrogate(k):
+                    return "unpaired UTF-16 surrogate in object key"
+            active.add(obj_id)
+            stack.append((v, True))
+            stack.extend((item, False) for item in v.values())
         elif isinstance(v, (list, tuple)):
-            stack.extend(v)
+            obj_id = id(v)
+            if obj_id in active:
+                return "circular reference"
+            active.add(obj_id)
+            stack.append((v, True))
+            stack.extend((item, False) for item in v)
     return None
 
 
@@ -103,7 +127,10 @@ def canonical_claim_bytes(claim: dict[str, Any]) -> bytes:
 
 def decode_hash(value: object) -> bytes:
     """Decode ``sha256:<64 lowercase hex>`` to 32 raw bytes."""
-    if not isinstance(value, str) or not _HASH_RE.fullmatch(value):
+    if not isinstance(value, str):
+        # Never render a non-string: an oversized int raises ValueError in repr().
+        raise InclusionError(f"malformed hash value: expected a string, got {type(value).__name__}")
+    if not _HASH_RE.fullmatch(value):
         raise InclusionError(f"malformed hash value: {value!r}")
     return bytes.fromhex(value.split(":", 1)[1])
 
@@ -119,11 +146,10 @@ def verify_inclusion(
 
     RFC 9162 section 2.1.3.2 inclusion-proof verification over an RFC 6962 tree.
     """
-    if not isinstance(leaf_index, int) or isinstance(leaf_index, bool):
+    # Exact int only, as the parsers require: a bool or an int subclass is not an index.
+    if type(leaf_index) is not int or type(leaf_count) is not int:
         return False
-    if not isinstance(leaf_count, int) or isinstance(leaf_count, bool):
-        return False
-    if leaf_index < 0 or leaf_count < 1 or leaf_index >= leaf_count:
+    if not 0 <= leaf_index < leaf_count <= MAX_SAFE_INT:
         return False
 
     r = hashlib.sha256(LEAF_PREFIX + canonical_claim_bytes(claim)).digest()
@@ -170,14 +196,29 @@ def parse_proof(receipt: object) -> tuple[int, list[bytes], int | None, bytes | 
     if not isinstance(raw_path, list):
         raise InclusionError(f"audit_path must be an array, got {type(raw_path).__name__}")
 
-    leaf_count = receipt.get("leaf_count")
-    if "leaf_count" in receipt and (type(leaf_count) is not int):
+    # The range messages name the field and bounds but never the rejected value:
+    # formatting an int past sys.get_int_max_str_digits() raises a bare ValueError,
+    # which would escape the InclusionError contract callers catch.
+    leaf_index = receipt["leaf_index"]
+    if type(leaf_index) is not int or not 0 <= leaf_index <= MAX_SAFE_INT:
         raise InclusionError(
-            f"receipt leaf_count must be an integer, got {type(leaf_count).__name__}"
+            "receipt leaf_index must be a non-negative integer <= 2**53 - 1"
+        )
+
+    leaf_count = receipt.get("leaf_count")
+    if "leaf_count" in receipt and (
+        type(leaf_count) is not int or not 1 <= leaf_count <= MAX_SAFE_INT
+    ):
+        raise InclusionError(
+            "receipt leaf_count must be an integer >= 1 and <= 2**53 - 1"
+        )
+    if leaf_count is not None and leaf_index >= leaf_count:
+        raise InclusionError(
+            f"receipt leaf_index {leaf_index} must be less than leaf_count {leaf_count}"
         )
 
     return (
-        receipt["leaf_index"],
+        leaf_index,
         [decode_hash(node) for node in raw_path],
         leaf_count,
         decode_hash(receipt["merkle_root"]) if "merkle_root" in receipt else None,
@@ -239,6 +280,22 @@ def parse_entry(entry: object) -> tuple[bytes, int, str, str]:
         if not isinstance(entry[key], str) or not entry[key]:
             raise InclusionError(f"registry entry {key} must be a non-empty string")
 
+    # Section 4 states the identifier rule in code points, so that no language's
+    # strip(), trim() or isBlank() decides it: U+0020 alone counts as empty, and
+    # ASCII controls and surrogate code points are refused explicitly.
+    for key in ("producer", "batch_id"):
+        val = entry[key]
+        if all(ch == " " for ch in val):
+            raise InclusionError(
+                f"registry entry {key} must contain a character other than U+0020 SPACE"
+            )
+        if _has_surrogate(val):
+            raise InclusionError(
+                f"registry entry {key} must not contain lone UTF-16 surrogates"
+            )
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val):
+            raise InclusionError(f"registry entry {key} must not contain ASCII control characters")
+
     if not _is_utc_timestamp(entry["ts"]):
         raise InclusionError(
             "registry entry ts must be an ISO-8601 UTC timestamp ending in Z, "
@@ -246,9 +303,9 @@ def parse_entry(entry: object) -> tuple[bytes, int, str, str]:
         )
 
     leaf_count = entry["leaf_count"]
-    if not isinstance(leaf_count, int) or isinstance(leaf_count, bool) or leaf_count < 1:
+    if type(leaf_count) is not int or not 1 <= leaf_count <= MAX_SAFE_INT:
         raise InclusionError(
-            f"registry entry leaf_count must be an integer >= 1, got {leaf_count!r}"
+            "registry entry leaf_count must be an integer >= 1 and <= 2**53 - 1"
         )
 
     return decode_hash(entry["merkle_root"]), leaf_count, entry["producer"], entry["batch_id"]
