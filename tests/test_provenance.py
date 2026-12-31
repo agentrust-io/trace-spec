@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import time
 from typing import get_args
+from unittest import mock
 
 import pytest
 import rfc8785
@@ -1252,6 +1253,54 @@ def test_shape_only_tee_attestation_is_not_accepted_as_hardware_evidence(format:
 
 
 @pytest.mark.parametrize("format", [FORMAT, FORMAT_V2])
+@pytest.mark.parametrize(
+    "revocation",
+    [set(), {"another-key"}, lambda _key_id: False],
+    ids=["empty", "container", "callable"],
+)
+def test_tee_evidence_is_checked_when_a_revocation_store_is_supplied(
+    format: str, revocation
+) -> None:
+    """`verify_record` returns in two places, and a caller with a store takes the first."""
+    key = generate_key()
+    trusted = key_to_jwk(key)
+    attestation = {"platform": "intel-tdx", "measurement": DIGEST}
+    signed = sign_record(
+        _record(format=format, kind="tee-attested", attestation=attestation), key
+    )
+    report = _tee_report(attestation, trusted)
+
+    class StaleEvidence(Exception):
+        pass
+
+    def finds_the_evidence_stale(_jwk, _now):
+        raise StaleEvidence("the evidence does not bind the expected nonce")
+
+    def reports(**changed):
+        return lambda _jwk, _now: {**report, **changed}
+
+    def leaves_out(member):
+        return lambda _jwk, _now: {name: report[name] for name in report if name != member}
+
+    for tee_verifier, message in (
+        (None, "caller-supplied tee_verifier"),
+        (finds_the_evidence_stale, "it raised StaleEvidence"),
+        (lambda _jwk, _now: None, "must return an object"),
+        *((leaves_out(member), "must return exactly") for member in report),
+        (reports(nonce="0"), "must return exactly"),
+        (reports(platform="amd-sev-snp"), "different platform"),
+        (reports(measurement=OTHER_DIGEST), "different measurement"),
+        (reports(provenance_key_thumbprint=mock.ANY), "must be a string"),
+        (reports(provenance_key_thumbprint="another-key"), "trusted provenance key"),
+    ):
+        with pytest.raises(ProvenanceError, match=message):
+            verify_record(signed, trusted, revocation=revocation, tee_verifier=tee_verifier)
+
+    result = verify_record(signed, trusted, revocation=revocation, tee_verifier=reports())
+    assert result.outcome == "verified"
+
+
+@pytest.mark.parametrize("format", [FORMAT, FORMAT_V2])
 def test_the_verifier_accepts_authenticated_tee_evidence_bound_to_the_key(format: str) -> None:
     """Legitimate TEE provenance remains available through caller-selected verification."""
     key = generate_key()
@@ -1322,10 +1371,12 @@ def test_non_callable_tee_verifier_is_rejected_as_invalid_configuration() -> Non
         ("platform", "amd-sev-snp", "different platform"),
         ("measurement", OTHER_DIGEST, "different measurement"),
         ("provenance_key_thumbprint", "another-key", "trusted provenance key"),
+        # Equal to every string, so the comparison alone would accept it.
+        ("provenance_key_thumbprint", mock.ANY, "must be a string"),
     ],
 )
 def test_tee_verifier_report_must_match_the_signed_claim_and_key(
-    member: str, substitute: str, message: str
+    member: str, substitute: object, message: str
 ) -> None:
     key = generate_key()
     trusted = key_to_jwk(key)

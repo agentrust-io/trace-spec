@@ -525,7 +525,8 @@ def verify_record(
     freshness decision. Booleans and other types are refused as configuration
     errors. Omitting it retains the host clock's fractional-second precision.
     This only pins freshness; callers must also retain the record, trusted key,
-    policy and revocation evidence to reproduce the complete decision.
+    policy and revocation evidence, and for ``tee-attested`` the platform evidence
+    and the challenge it answered, to reproduce the complete decision.
 
     ``required_format=FORMAT_V2`` rejects legacy records when binding is required.
 
@@ -540,15 +541,20 @@ def verify_record(
     just matched to by thumbprint. ``verification_time`` is the time this call checks
     freshness at: *now* when given, otherwise the host clock, exactly as for
     ``issued_at``. The verifier is deliberately not given the signed ``attestation``
-    (``platform``, ``measurement``, ``nonce``, ``rim_uri``): those are the claim under
-    test, and a verifier that echoes them back would pass any forged record. It must
-    locate and authenticate platform evidence the relying party holds, outside this
-    record, and return exactly ``platform``, ``measurement`` and
-    ``provenance_key_thumbprint``. The first two must be the values extracted from that
-    evidence. ``provenance_key_thumbprint`` names the provenance key the evidence binds,
-    as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding, the value
-    :func:`agentrust_trace.sign.jwk_thumbprint` returns. Every value must match the
-    signed record and the caller-trusted key or verification fails.
+    (``platform``, ``measurement``, ``nonce``, ``rim_uri``, ``firmware_version``): those
+    are the claim under test, and a verifier that echoes them back would pass any forged
+    record. It must locate and authenticate platform evidence the relying party holds,
+    outside this record, and return exactly ``platform``, ``measurement`` and
+    ``provenance_key_thumbprint``, or raise if it cannot. The first two must be the values
+    extracted from that evidence. ``provenance_key_thumbprint`` names the provenance key
+    the evidence binds, as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding,
+    the value :func:`agentrust_trace.sign.jwk_thumbprint` returns. The verifier must
+    establish that binding from the evidence, for example from a quote's report data,
+    before it returns the thumbprint: this function compares the value with the trusted
+    key and cannot tell whether the evidence was consulted. Every value must match the
+    signed record and the caller-trusted key or verification fails. No other member of
+    ``attestation`` is matched against the evidence: ``nonce``, ``rim_uri`` and
+    ``firmware_version`` remain the publisher's statement.
 
     The caller must choose the evidence source and supply the expected fresh
     challenge nonce independently of the record. The verifier must check freshness

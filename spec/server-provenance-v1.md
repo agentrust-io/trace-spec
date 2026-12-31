@@ -109,7 +109,7 @@ claim about the deployment rather than about the code, and is only as good as th
 | `publisher` | yes | DID or SPIFFE URI of the signer. Not a display name: a name is not resolvable and a verifier cannot check one |
 | `tool_catalog.hash` | yes | Digest over the canonical tool list (§4) |
 | `tool_catalog.tool_count` | yes | Non-negative integer: number of tools. Redundant with the hash by design: a consumer that sees a plausible count and an unexpected hash learns more than one that sees only a mismatch <!-- CHANGED: #485 - type tool_catalog.tool_count as integer --> |
-| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses, to be matched against independently authenticated platform evidence. `null` otherwise <!-- CHANGED: GHSA-9g4j-f64j-9jmw - identify the signed runtime claim as metadata --> |
+| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses. Its `platform` and `measurement` are to be matched against independently authenticated platform evidence (§5). `null` otherwise <!-- CHANGED: GHSA-9g4j-f64j-9jmw - identify the signed runtime claim as metadata --> <!-- CHANGED: #742 - name the two members the evidence is matched against --> |
 | `cnf.jwk` | yes | Public key the signature verifies under |
 | `signature` | yes | Over the RFC 8785 (JCS) canonical form with `signature` absent |
 
@@ -158,7 +158,10 @@ normalized behavioral hints under a new signed format identifier.
    match both to `attestation`, and prove that the evidence binds `cnf.jwk`. Missing,
    invalid, mismatched or unbound evidence MUST reject `tee-attested`; it MUST NOT be
    accepted from the runtime-shaped object or downgraded to another successful kind.
+   This step checks no other member of `attestation`: `nonce`, `rim_uri` and
+   `firmware_version` remain the publisher's statement.
    <!-- CHANGED: GHSA-9g4j-f64j-9jmw - require independent TEE evidence and provenance-key binding -->
+   <!-- CHANGED: #742 - name the attestation members this step does not check -->
 
 Step 5 is the one that catches a live attack and the one most likely to be skipped, because
 it requires the consumer to hash what it received rather than trust what it read.
