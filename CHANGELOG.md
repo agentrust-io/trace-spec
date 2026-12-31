@@ -18,7 +18,7 @@ Format: [Semantic Versioning](https://semver.org/). Spec versions follow `MAJOR.
   evidence and the signing-key binding, which the library cannot check. Server
   Provenance v1 (§1 and §5 step 6) now requires authenticated evidence bound to the
   signing key before a consumer reports `tee-attested` (#736, by @noah-ing, with credit
-  to the reporter of GHSA-9g4j-f64j-9jmw).
+  to @lywinged, the reporter of GHSA-9g4j-f64j-9jmw).
 
 - **Breaking: the conformance inclusion check bounds what it verifies and refuses input
   two implementations cannot agree on (#625, #739, by @drk-ram; a test by @dinakarjs).**
