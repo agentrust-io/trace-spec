@@ -155,13 +155,17 @@ normalized behavioral hints under a new signed format identifier.
 6. Weigh the result by `kind` (§1). Before reporting `tee-attested`, use a platform
    verifier selected by the relying party, never by the record, to authenticate the
    quote or report against its platform trust chain, extract the platform and measurement,
-   match both to `attestation`, and prove that the evidence binds `cnf.jwk`. Missing,
-   invalid, mismatched or unbound evidence MUST reject `tee-attested`; it MUST NOT be
-   accepted from the runtime-shaped object or downgraded to another successful kind.
+   match both to `attestation`, and prove that the evidence binds both `cnf.jwk` and a
+   fresh challenge nonce, which the relying party supplies independently of the record and
+   of the evidence. Missing, invalid or mismatched evidence, or evidence that does not
+   bind both the key and that nonce, MUST reject `tee-attested`; it MUST NOT be accepted
+   from the runtime-shaped object or downgraded to another successful kind.
    This step checks no other member of `attestation`: `nonce`, `rim_uri` and
-   `firmware_version` remain the publisher's statement.
+   `firmware_version` remain the publisher's statement, and `attestation.nonce` is not the
+   challenge nonce.
    <!-- CHANGED: GHSA-9g4j-f64j-9jmw - require independent TEE evidence and provenance-key binding -->
    <!-- CHANGED: #742 - name the attestation members this step does not check -->
+   <!-- CHANGED: #742 - require evidence that binds a fresh challenge nonce -->
 
 Step 5 is the one that catches a live attack and the one most likely to be skipped, because
 it requires the consumer to hash what it received rather than trust what it read.

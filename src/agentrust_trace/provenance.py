@@ -360,13 +360,14 @@ def _verify_tee_evidence(
     """Require an external verifier to authenticate and bind TEE evidence.
 
     The record carries only a publisher-authored ``RuntimeInfo`` shape. The verifier is
-    caller-selected and obtains the quote or report, platform trust material, and reference
-    values from caller-controlled context. It is handed the trusted provenance key and the
-    verification time, never the signed ``attestation``: a verifier that could read the
-    claim could return it, and the comparison below would then check the claim against
-    itself. A successful report states which platform measurement it authenticated and
-    which provenance key that evidence binds; all three facts must match the signed record
-    and the caller's trusted key.
+    caller-selected and obtains the quote or report, the expected challenge nonce,
+    platform trust material, and reference values from caller-controlled context. It is
+    handed the trusted provenance key and the verification time, never the signed
+    ``attestation``: a verifier that could read the claim could return it, and the
+    comparison below would then check the claim against itself. A successful report
+    states which platform measurement it authenticated and which provenance key that
+    evidence binds; all three facts must match the signed record and the caller's
+    trusted key.
     """
     if tee_verifier is None:
         raise ProvenanceError(
@@ -556,10 +557,13 @@ def verify_record(
     ``attestation`` is matched against the evidence: ``nonce``, ``rim_uri`` and
     ``firmware_version`` remain the publisher's statement.
 
-    The caller must choose the evidence source and supply the expected fresh
-    challenge nonce independently of the record. The verifier must check freshness
-    against that caller-controlled context. Taking the evidence location or the
-    expected nonce from the signed record can allow replay of prior evidence.
+    The caller must choose the evidence source independently of the record, and supply
+    the expected fresh challenge nonce independently of the record and of the evidence.
+    The verifier must check freshness against that caller-controlled context and raise
+    unless the evidence binds that nonce: its report has no member for the nonce, so
+    this function cannot check it. Taking the evidence location from the signed record,
+    or the expected nonce from the record or the evidence, can allow replay of prior
+    evidence.
 
     ``revocation`` is consulted before the signature is checked, with exactly the
     semantics :func:`sign.verify_record` documents: a container of revoked
