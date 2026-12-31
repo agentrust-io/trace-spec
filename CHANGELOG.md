@@ -11,6 +11,59 @@ Format: [Semantic Versioning](https://semver.org/). Spec versions follow `MAJOR.
 
 ## [Unreleased]
 
+- **Breaking (security): require independent hardware evidence for `tee-attested` MCP
+  provenance.** `provenance.verify_record()` raises `ProvenanceError` for `tee-attested`
+  records until the caller supplies a platform verifier (`tee_verifier`) whose report
+  matches the record and the trusted key. That verifier has to authenticate fresh
+  evidence and the signing-key binding, which the library cannot check. Server
+  Provenance v1 (§1 and §5 step 6) now requires authenticated evidence bound to the
+  signing key before a consumer reports `tee-attested` (#736, by @noah-ing, with credit
+  to @lywinged, the reporter of GHSA-9g4j-f64j-9jmw).
+
+- **Breaking: the conformance inclusion check bounds what it verifies and refuses input
+  two implementations cannot agree on (#625, #739, by @drk-ram; a test by @dinakarjs).**
+  `verify_inclusion` takes exact integers with
+  `0 <= leaf_index < leaf_count <= 2**53 - 1`, and the entry and receipt parsers apply
+  the same bounds. `producer` and `batch_id` (Registry Anchor Format §4) must hold a
+  character other than `U+0020`, no ASCII control character and no lone surrogate,
+  stated in code points. Registry Anchor Format v1 now states the identifier rule (§4),
+  the `2**53 - 1` bound on both numbers (§4 and §5) and that `leaf_index` is an integer
+  (§5). A claim with a circular reference or a non-string key is refused. A proof-only
+  receipt whose `leaf_index` is not below the entry's `leaf_count` is reported as
+  malformed. Before this, TR-ANC-002 passed for an entry such as a `batch_id` ending in
+  a newline or a `leaf_count` of `2**53`. The three published registry entries and all
+  27 portable vectors keep their verdicts.
+
+- **An edge can keep what it commits to, and state facts about itself.** With a
+  `content` file in the run file, an edge that commits through `committer_for(run)` also
+  writes each committed value there for the run's owner, best effort; `ext` on
+  `run_start` and heartbeats carries what the edge states, such as its `attestation`,
+  labelled `asserted`. `run_start` may commit to the agent's command (#722, by
+  @rajnisht7).
+
+- **Breaking: TRACE v0.2 verifier corrections (#591, #593, #594, by @noah-ing).**
+  Clarify that `tool_transcript` and `transparency` are optional in the base record but
+  required for their Level 2 checks; authenticated origin requires a trust anchor
+  independent of the record's `cnf` key; and the base embedded signature uses Ed25519
+  while separately defined enveloping profiles may use other algorithms. §3.3 now has a
+  verifier check the claims its assurance level and policy require: steps 3 and 4 apply
+  to hardware-backed claims only, and absent evidence is not a pass for a claim that
+  requires it. Where anchoring is required, step 6 has the inclusion proof checked
+  against independently authenticated log data, which the conformance suite does not do;
+  a URI or a self-consistent receipt alone is not enough. Add the conformance check
+  TR-APR-006 and cover its malformed, absent, status, and mismatched-measurement cases,
+  and report whether Python signature checking used a caller-supplied key or the
+  record's own diagnostic key. #670 supplies the public SDK measurement-binding
+  enforcement. Point the §3.3 checklist to the existing artifact digest and provenance
+  depth checks in §3.3.1. Existing non-Ed25519 top-level embedded producers need
+  Ed25519, a defined profile or an enveloping form; JWT and other defined envelope
+  algorithms are unchanged.
+
+- Fix Python and TypeScript task-contract verification to reject unusable pinned edge
+  keys as `contract_schema_invalid` rather than accepting the contract and throwing
+  during run verification; add signed cross-language regression vectors (#724, #727, by
+  @dinakarjs).
+
 - **`examples/build-provenance-depth` gains `08` to `14`, and its early-stop guard now
   compares appraisals.** On the seven earlier vectors both dependency defects were first
   in the list, so a verifier that checked only the first entry, or the first two, gave

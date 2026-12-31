@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Breaking: `TR-APR-006`, an appraised platform measurement must be this record's own
+  (every level).** When `appraisal.platform_measurement` is present, its `measurement`
+  must equal `runtime.measurement`. A malformed result, or a measurement that is not a
+  string, fails; an absent result is skipped. A record whose appraisal named another
+  measurement passed Level 0 before (trace-spec #593, trace-spec #594, by noah-ing).
 - **`TR-ENV-006`: every unconditionally required field must be present with its type
   (Level 0).** Records missing `model`, `runtime`, `data_class` or `build_provenance`,
   or a field one of them requires, or with any of these null or of the wrong type,
@@ -21,6 +26,15 @@
 
 ### Changed
 
+- **Breaking: TR-ANC-002 bounds what it verifies and refuses input two implementations
+  cannot agree on (trace-spec #625).** `leaf_index` and `leaf_count` must be exact
+  integers with `0 <= leaf_index < leaf_count <= 2**53 - 1`. `producer` and `batch_id`
+  must hold a character other than `U+0020`, no ASCII control character and no lone
+  surrogate. A claim with a circular reference or a non-string key is refused, and a
+  proof-only receipt whose `leaf_index` is not below the entry's `leaf_count` is
+  reported as malformed. An entry whose `batch_id` ends in a newline, or whose
+  `leaf_count` is `2**53`, passed before. The 27 portable vectors keep their verdicts
+  (trace-spec #739, by drk-ram; a test by dinakarjs).
 - **Breaking: Level 0 now rejects unsigned plain TRACE records (trace-spec #668).**
   TR-SIG-005 still reports a missing signature as `UNVERIFIED`, but the
   conformance policy counts it as a failure from Level 0. A record that
