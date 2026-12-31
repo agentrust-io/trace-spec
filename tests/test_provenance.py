@@ -1263,7 +1263,7 @@ def test_tee_evidence_is_checked_when_a_revocation_store_is_supplied(
 ) -> None:
     """`verify_record` returns in two places, and a caller with a store takes the first."""
     key = generate_key()
-    trusted = key_to_jwk(key)
+    trusted = {**key_to_jwk(key), "kid": "publisher-key"}
     attestation = {"platform": "intel-tdx", "measurement": DIGEST}
     signed = sign_record(
         _record(format=format, kind="tee-attested", attestation=attestation), key
@@ -1296,8 +1296,18 @@ def test_tee_evidence_is_checked_when_a_revocation_store_is_supplied(
         with pytest.raises(ProvenanceError, match=message):
             verify_record(signed, trusted, revocation=revocation, tee_verifier=tee_verifier)
 
-    result = verify_record(signed, trusted, revocation=revocation, tee_verifier=reports())
+    calls = []
+
+    def accepts(provenance_jwk, verification_time):
+        calls.append((provenance_jwk, verification_time))
+        return report
+
+    pinned = signed["issued_at"] + 60
+    result = verify_record(
+        signed, trusted, now=pinned, revocation=revocation, tee_verifier=accepts
+    )
     assert result.outcome == "verified"
+    assert calls == [(trusted, pinned)]
 
 
 @pytest.mark.parametrize("format", [FORMAT, FORMAT_V2])
