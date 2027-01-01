@@ -141,6 +141,33 @@ JWK_CASES = [
     pytest.param({"kty": "RSA", "e": "AQAB"}, False, id="rsa-without-n"),
     pytest.param({"kty": "RSA", "n": 123, "e": "AQAB"}, False, id="rsa-with-a-non-string-modulus"),
     pytest.param({"kty": "AKP", "pub": "x"}, True, id="a-kty-neither-artifact-names"),
+    pytest.param({**BASE["cnf"]["jwk"], "use": "sig"}, True, id="okp-with-a-string-extra"),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "nested": {"a": [1, "b", None, True]}},
+        True,
+        id="okp-with-a-canonicalizable-nested-extra",
+    ),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "weird": 1.5}, False, id="okp-with-a-float-extra"
+    ),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "bignum": 9007199254740993},
+        False,
+        id="okp-with-an-unsafe-integer-extra",
+    ),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "nested": {"a": [1.5]}},
+        False,
+        id="okp-with-a-float-nested-inside-an-extra",
+    ),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "whole": 1.0}, True, id="okp-with-a-whole-valued-float-extra"
+    ),
+    pytest.param(
+        {**BASE["cnf"]["jwk"], "huge": 9007199254740992.0},
+        False,
+        id="okp-with-a-whole-valued-float-extra-out-of-range",
+    ),
 ]
 
 
@@ -171,3 +198,45 @@ def test_the_schema_and_the_model_agree_on_every_case(jwk: dict[str, Any], accep
         f"schema={schema_ok} model={model_ok}, expected {accepted}. A confirmation key one "
         "artifact takes and the other refuses fails somewhere the producer did not choose."
     )
+
+
+def test_an_extra_member_with_an_unpaired_surrogate_fails_at_signing_not_at_validation() -> None:
+    """Both the schema and `models.JWK` accept a JWK extra member holding an unpaired
+    UTF-16 surrogate -- `_is_canonicalizable_value`'s docstring explains why rejecting
+    it would disagree with the schema, which has no way to exclude it either. What
+    actually happens to such a value: `_canonical_bytes` refuses it with the same
+    `rfc8785.CanonicalizationError` every other uncanonicalizable value gets, not an
+    uncaught exception. This is that claim, checked directly, so a future change to
+    the signing path that turned it into a bare crash would be caught here."""
+    from agentrust_trace.sign import _canonical_bytes
+    from rfc8785 import CanonicalizationError
+
+    jwk = {**BASE["cnf"]["jwk"], "extra": "\ud800"}
+    assert TrustRecord.model_validate(_with_jwk(jwk))  # accepted, per the parity test above
+    with pytest.raises(CanonicalizationError):
+        _canonical_bytes(jwk)
+
+
+@pytest.mark.parametrize(
+    "leaf,accepted",
+    [
+        pytest.param("x", True, id="canonicalizable-leaf"),
+        pytest.param(1.5, False, id="float-leaf"),
+    ],
+)
+def test_a_deeply_nested_extra_member_gets_an_answer_not_a_recursion_error(
+    leaf: Any, accepted: bool
+) -> None:
+    """An extra member 5000 arrays deep is a record of a few kilobytes. The model has to
+    accept or refuse it like any other value; before the walk was made iterative it raised
+    `RecursionError` from `TrustRecord.model_validate` at about 400 levels on Python 3.11
+    and 500 on 3.12."""
+    nested: Any = leaf
+    for _ in range(5000):
+        nested = [nested]
+    record = _with_jwk({**BASE["cnf"]["jwk"], "deep": nested})
+    if accepted:
+        assert TrustRecord.model_validate(record)
+    else:
+        with pytest.raises(pydantic.ValidationError, match="not canonicalizable"):
+            TrustRecord.model_validate(record)
