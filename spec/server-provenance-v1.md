@@ -39,7 +39,7 @@ it. `kind` is a closed set, because the value of the field is that a verifier ca
 |---|---|---|
 | `publisher-asserted` | the server's own publisher | The publisher says this is their server and this is its catalog. Worth exactly what the publisher is worth, and no more. It is also the only kind that reaches an ecosystem whose operators will never adopt anything of ours. |
 | `observer-attested` | a third party that fetched and measured the server | Someone who is not the publisher looked. Catches a publisher who lies about their own artifact. Does not catch a server that behaves one way for the observer and another way for you. |
-| `tee-attested` | a provenance key independently bound to authenticated TEE evidence | A caller-selected platform verifier established the hardware measurement and its binding to the provenance signing key. Strongest, and unavailable from the publisher's statement alone. <!-- CHANGED: GHSA-9g4j-f64j-9jmw - define independently verified TEE assurance --> |
+| `tee-attested` | a provenance key independently bound to authenticated TEE evidence | A caller-selected platform verifier established, from fresh evidence, the hardware measurement and its binding to the provenance signing key. Strongest, and unavailable from the publisher's statement alone. <!-- CHANGED: GHSA-9g4j-f64j-9jmw - define independently verified TEE assurance --> <!-- CHANGED: #742 - require fresh evidence --> |
 
 **A verifier MUST NOT treat an absent record as any of these.** Absence is absence. A
 consumer that cannot distinguish "nobody asserted anything" from `publisher-asserted` has
@@ -109,7 +109,7 @@ claim about the deployment rather than about the code, and is only as good as th
 | `publisher` | yes | DID or SPIFFE URI of the signer. Not a display name: a name is not resolvable and a verifier cannot check one |
 | `tool_catalog.hash` | yes | Digest over the canonical tool list (§4) |
 | `tool_catalog.tool_count` | yes | Non-negative integer: number of tools. Redundant with the hash by design: a consumer that sees a plausible count and an unexpected hash learns more than one that sees only a mismatch <!-- CHANGED: #485 - type tool_catalog.tool_count as integer --> |
-| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses, to be matched against independently authenticated platform evidence. `null` otherwise <!-- CHANGED: GHSA-9g4j-f64j-9jmw - identify the signed runtime claim as metadata --> |
+| `attestation` | when `kind` is `tee-attested` | The publisher's runtime claim, in the shape TRACE v0.2 §3.1 `runtime` uses. Its `platform` and `measurement` are to be matched against independently authenticated platform evidence (§5). `null` otherwise <!-- CHANGED: GHSA-9g4j-f64j-9jmw - identify the signed runtime claim as metadata --> <!-- CHANGED: #742 - name the two members the evidence is matched against --> |
 | `cnf.jwk` | yes | Public key the signature verifies under |
 | `signature` | yes | Over the RFC 8785 (JCS) canonical form with `signature` absent |
 
@@ -154,11 +154,26 @@ normalized behavioral hints under a new signed format identifier.
    record describes, whoever signed it.
 6. Weigh the result by `kind` (§1). Before reporting `tee-attested`, use a platform
    verifier selected by the relying party, never by the record, to authenticate the
-   quote or report against its platform trust chain, extract the platform and measurement,
-   match both to `attestation`, and prove that the evidence binds `cnf.jwk`. Missing,
-   invalid, mismatched or unbound evidence MUST reject `tee-attested`; it MUST NOT be
-   accepted from the runtime-shaped object or downgraded to another successful kind.
+   quote or report against its platform trust chain, extract the platform and
+   measurement from it or from that chain, match both to `attestation`, and prove that
+   the quote or report binds `cnf.jwk` and is fresh. It is fresh only if it also binds a
+   nonce, a time or an epoch identifier (RFC 9334 §10) and cannot have been made before
+   that value was issued; a time or counter that can be known in advance does not show
+   that by itself. A nonce counts only if it is unpredictable and the relying party, or
+   the verifier it selected, generated it for this verification. A time or epoch
+   identifier counts only if the verifier authenticates it as coming from a source the
+   relying party trusts, and only within a bound the relying party sets on its age at
+   verification; a time later than that moment plus an allowed clock skew does not
+   count. The expected nonce, the source and the bound are never taken from the record
+   or from the evidence. Evidence that is missing, invalid, mismatched, unbound or not
+   fresh MUST reject `tee-attested`; it MUST NOT be accepted from the runtime-shaped
+   object or downgraded to another successful kind.
+   This step checks no other member of `attestation`: `nonce`, `rim_uri` and
+   `firmware_version` remain the publisher's statement, and `attestation.nonce` does not
+   show that the evidence is fresh.
    <!-- CHANGED: GHSA-9g4j-f64j-9jmw - require independent TEE evidence and provenance-key binding -->
+   <!-- CHANGED: #742 - name the attestation members this step does not check -->
+   <!-- CHANGED: #742 - require fresh evidence, by a nonce or by a trusted time or epoch -->
 
 Step 5 is the one that catches a live attack and the one most likely to be skipped, because
 it requires the consumer to hash what it received rather than trust what it read.
@@ -185,6 +200,11 @@ A producer conforms if it emits records per §3, signed per TRACE v0.2 §3.2, wh
 
 A consumer conforms if it performs §5 steps 1, 2, 5 and 6, records absence per §6, and
 never reports an unverified or absent record as an assurance level.
+
+A record counts as `tee-attested` only while someone, usually its publisher, can supply
+fresh evidence for it (§5 step 6). After that its signature still verifies, but a
+conforming consumer rejects `tee-attested`.
+<!-- CHANGED: #742 - say how long a tee-attested record counts as one -->
 
 Step 3, key distribution, is deliberately out of scope. A consumer that skips step 5 while
 claiming conformance is doing the thing this format exists to prevent: reading a claim

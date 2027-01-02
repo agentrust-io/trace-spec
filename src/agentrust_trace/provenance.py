@@ -7,8 +7,8 @@ execution, so it is deliberately not a Trust Record and does not pretend to be o
 The live-server check is :func:`check_tool_catalog`; it compares the record against
 the tools the server actually offered. For ``tee-attested`` records,
 :func:`verify_record` also requires a caller-selected verifier to authenticate
-platform evidence and its binding to the provenance key. Every other kind remains
-a signed assertion by its publisher or observer.
+fresh platform evidence and its binding to the provenance key. Every other kind
+remains a signed assertion by its publisher or observer.
 """
 
 from __future__ import annotations
@@ -360,13 +360,14 @@ def _verify_tee_evidence(
     """Require an external verifier to authenticate and bind TEE evidence.
 
     The record carries only a publisher-authored ``RuntimeInfo`` shape. The verifier is
-    caller-selected and obtains the quote or report, platform trust material, and reference
-    values from caller-controlled context. It is handed the trusted provenance key and the
-    verification time, never the signed ``attestation``: a verifier that could read the
-    claim could return it, and the comparison below would then check the claim against
-    itself. A successful report states which platform measurement it authenticated and
-    which provenance key that evidence binds; all three facts must match the signed record
-    and the caller's trusted key.
+    caller-selected and obtains the quote or report, what its freshness is checked
+    against, platform trust material, and reference values from caller-controlled
+    context. It is handed the trusted provenance key and the verification time, never
+    the signed ``attestation``: a verifier that could read the claim could return it,
+    and the comparison below would then check the claim against itself. A successful
+    report states which platform measurement it authenticated and which provenance key
+    that evidence binds; all three facts must match the signed record and the caller's
+    trusted key.
     """
     if tee_verifier is None:
         raise ProvenanceError(
@@ -395,11 +396,18 @@ def _verify_tee_evidence(
             "provenance_key_thumbprint"
         )
 
-    if report["platform"] != attestation["platform"]:
+    reported_platform = report["platform"]
+    if not isinstance(reported_platform, str):
+        raise ProvenanceError("tee_verifier platform must be a string")
+    if reported_platform != attestation["platform"]:
         raise ProvenanceError(
             "tee_verifier authenticated a different platform than the signed attestation"
         )
-    if report["measurement"] != attestation["measurement"]:
+
+    reported_measurement = report["measurement"]
+    if not isinstance(reported_measurement, str):
+        raise ProvenanceError("tee_verifier measurement must be a string")
+    if reported_measurement != attestation["measurement"]:
         raise ProvenanceError(
             "tee_verifier extracted a different measurement than the signed attestation"
         )
@@ -525,7 +533,8 @@ def verify_record(
     freshness decision. Booleans and other types are refused as configuration
     errors. Omitting it retains the host clock's fractional-second precision.
     This only pins freshness; callers must also retain the record, trusted key,
-    policy and revocation evidence to reproduce the complete decision.
+    policy and revocation evidence, and for ``tee-attested`` the platform evidence
+    and what its freshness was checked against, to reproduce the complete decision.
 
     ``required_format=FORMAT_V2`` rejects legacy records when binding is required.
 
@@ -540,20 +549,35 @@ def verify_record(
     just matched to by thumbprint. ``verification_time`` is the time this call checks
     freshness at: *now* when given, otherwise the host clock, exactly as for
     ``issued_at``. The verifier is deliberately not given the signed ``attestation``
-    (``platform``, ``measurement``, ``nonce``, ``rim_uri``): those are the claim under
-    test, and a verifier that echoes them back would pass any forged record. It must
-    locate and authenticate platform evidence the relying party holds, outside this
-    record, and return exactly ``platform``, ``measurement`` and
-    ``provenance_key_thumbprint``. The first two must be the values extracted from that
-    evidence. ``provenance_key_thumbprint`` names the provenance key the evidence binds,
-    as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding, the value
-    :func:`agentrust_trace.sign.jwk_thumbprint` returns. Every value must match the
-    signed record and the caller-trusted key or verification fails.
+    (``platform``, ``measurement``, ``nonce``, ``rim_uri``, ``firmware_version``): those
+    are the claim under test, and a verifier that echoes them back would pass any forged
+    record. It must locate and authenticate platform evidence the relying party holds,
+    outside this record, and return exactly ``platform``, ``measurement`` and
+    ``provenance_key_thumbprint``, each a string, or raise if it cannot. The first two
+    must be the values extracted from the quote or report that binds the key, or from the
+    chain that authenticates it. ``provenance_key_thumbprint`` names the provenance key the
+    evidence binds, as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding,
+    the value :func:`agentrust_trace.sign.jwk_thumbprint` returns. The verifier must
+    establish that binding from the evidence, for example from a quote's report data,
+    before it returns the thumbprint: this function compares the value with the trusted
+    key and cannot tell whether the evidence was consulted. Every value must match the
+    signed record and the caller-trusted key or verification fails. No other member of
+    ``attestation`` is matched against the evidence: ``nonce``, ``rim_uri`` and
+    ``firmware_version`` remain the publisher's statement.
 
-    The caller must choose the evidence source and supply the expected fresh
-    challenge nonce independently of the record. The verifier must check freshness
-    against that caller-controlled context. Taking the evidence location or the
-    expected nonce from the signed record can allow replay of prior evidence.
+    The caller must choose the evidence source independently of the record. The evidence
+    must also be fresh as step 6 of section 5 in ``server-provenance-v1.md`` defines it.
+    The quote or report that binds the key must also bind an unpredictable nonce that
+    the caller or the verifier generated for this verification, or a time or epoch
+    identifier that the verifier authenticates as coming from a source the caller
+    trusts, within a bound the caller sets on its age at ``verification_time`` and no
+    later than that time plus an allowed clock skew. The quote or report must be one
+    that cannot have been made before that value was issued, so a time or counter that
+    can be known in advance is not enough by itself. The verifier must raise unless all
+    of this holds: its report has no member for freshness, so this function cannot check
+    it. Taking the evidence location from the signed record, or the expected nonce, the
+    source or the bound from the record or the evidence, can allow replay of prior
+    evidence.
 
     ``revocation`` is consulted before the signature is checked, with exactly the
     semantics :func:`sign.verify_record` documents: a container of revoked
