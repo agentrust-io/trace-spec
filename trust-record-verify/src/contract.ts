@@ -8,7 +8,7 @@
  * TraceVerificationError. A bad contract or run never throws: it becomes codes.
  */
 
-import { BEHAVIOR_BLOCK_CODES, BEHAVIOR_MAX_BLOCKS, verifyRun, type BehaviorCode } from "./behavior.js";
+import { BEHAVIOR_BLOCK_CODES, BEHAVIOR_MAX_BLOCKS, pinnedIndex, verifyRun, type BehaviorCode } from "./behavior.js";
 import { decodeBase64url } from "./base64url.js";
 import { digest, hex, importEd25519, verifyEd25519 } from "./crypto.js";
 import { fail, TraceVerificationError } from "./errors.js";
@@ -100,6 +100,8 @@ async function contractCodes(contract: unknown, trusted: Set<string> | null): Pr
     if (!validateContract(contract)) {
       return ["contract_schema_invalid"];
     }
+    // The signer controls these keys, unlike verifyRun's caller-supplied pins.
+    await pinnedIndex((contract as Contract).edge_keys);
     signed = signingBytes(contract as Record<string, unknown>);
   } catch (error) {
     if (error instanceof TraceVerificationError || error instanceof RangeError) {

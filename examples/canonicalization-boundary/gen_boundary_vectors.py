@@ -22,8 +22,9 @@ The ad-hoc forms make a ladder, each rung needing a sharper vector to expose:
   non-ASCII as ``\\uXXXX`` where RFC 8785 emits literal UTF-8.
 - ``sort_keys_compact_utf8`` — adds ``ensure_ascii=False``. Correct on every record in
   this repository except one: RFC 8785 sorts object keys by UTF-16 code units, Python
-  sorts str by code point, and the two orders differ exactly when a key contains a
-  supplementary-plane character.
+  sorts str by code point, and the two orders differ exactly when, at the first position
+  where two keys of one object differ, one has a supplementary-plane character and the
+  other a character from U+E000 to U+FFFF.
 
 There is no vector for RFC 8785's IEEE 754 number serialization. No v0.2 field is typed
 ``number``, every integer field is held to the range RFC 8785 Appendix B note 1 names,

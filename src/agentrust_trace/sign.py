@@ -15,7 +15,7 @@ import json
 import os
 import warnings
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 if TYPE_CHECKING:
     from agentrust_trace.revocation import VerificationResult
@@ -684,15 +684,19 @@ def verify_record(
 ) -> VerificationResult:
     """Verify an Ed25519 signature on a signed TRACE Trust Record.
 
-    A trusted key is REQUIRED. Pass an ``Ed25519PublicKey`` or a JWK dict via
-    *public_key_or_jwk* to verify against a key the caller already trusts.
+    For authenticated-origin verification, an independently trusted key is
+    REQUIRED. Pass an ``Ed25519PublicKey`` or a JWK dict via *public_key_or_jwk*
+    only after establishing its trust outside the incoming record.
 
     Raises ``InvalidSignature`` if the signature does not verify, and ``ValueError``
     for every other rejection (no signature, unsupported profile, an accepted set this
     build cannot honour, no trusted key, malformed input, unsupported JWK type, stale
     record, nonce mismatch, or revoked key). Returns a ``VerificationResult`` on
-    success, carrying the profile it ran under, the set the verifier declared, and
-    what the revocation check reported; see below. All checks fail closed.
+    success, carrying the profile it ran under, the set the verifier declared, the
+    source of the signature-checking key, and what the revocation check reported;
+    see below. A result with ``trusted_key_source="record"`` is diagnostic and
+    must not be reported as authenticated origin or a section 3.3 pass. All
+    rejection checks fail closed.
 
     Profile (fail closed):
         ``accepted_profiles`` is the set of ``eat_profile`` URIs this verifier claims
@@ -714,8 +718,11 @@ def verify_record(
         Without a trusted key, the record cannot vouch for itself, so verification
         is refused. Set ``allow_embedded_key=True`` to opt in to verifying against
         ``record["cnf"]["jwk"]``: this only proves internal consistency, not
-        authenticity, and emits a loud ``UserWarning``. ``allow_embedded_key`` must
-        be a ``bool``; any non-boolean value raises ``ValueError`` at entry.
+        authenticity, emits a loud ``UserWarning``, and returns a result whose
+        ``trusted_key_source`` is ``record``. A supplied key yields ``caller``;
+        that value says where the key came from, not whether the caller obtained
+        it independently or trusts it. ``allow_embedded_key`` must be a ``bool``;
+        any non-boolean value raises ``ValueError`` at entry.
 
     Freshness (fail closed):
         ``max_age_seconds`` (default 86400 = 24h) bounds how old ``record["iat"]``
@@ -961,6 +968,7 @@ def verify_record(
 
     # Resolve the trusted public key. A trusted key is required: a record cannot
     # authenticate itself with the key it embeds.
+    trusted_key_source: Literal["caller", "record"] = "caller"
     if public_key_or_jwk is None:
         if not allow_embedded_key:
             raise ValueError(
@@ -980,6 +988,7 @@ def verify_record(
             stacklevel=2,
         )
         public_key_or_jwk = jwk
+        trusted_key_source = "record"
 
     if isinstance(public_key_or_jwk, dict):
         pub = _pubkey_from_jwk(public_key_or_jwk)
@@ -1083,6 +1092,7 @@ def verify_record(
         accepted_profiles=accepted,
         revocation=revocation_check,
         trusted_key_thumbprint=jwk_thumbprint(trusted_jwk),
+        trusted_key_source=trusted_key_source,
         citations=citations,
         platform_measurement=platform_measurement,
     )

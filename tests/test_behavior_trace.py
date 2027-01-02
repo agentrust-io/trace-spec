@@ -25,7 +25,7 @@ def _load(path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_vectors_were_found() -> None:
-    assert len(ALL) == 51
+    assert len(ALL) == 52
     assert len(VALID) == 9
 
 
@@ -261,3 +261,18 @@ def test_non_string_member_names_are_schema_invalid(where: str) -> None:
     assert bt.verify_run(blocks, RUN_A["pinned_keys"]) == {
         "classification": "rejected", "codes": ["schema_invalid"],
     }
+
+
+def test_start_run_commits_the_command_when_given() -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from agentrust_trace.edge import Committer, start_run
+
+    committer = Committer(b"k" * 32)
+    command = committer.json(["claude", "-p", "hi"])
+    blocks: list[Any] = []
+    start_run(Ed25519PrivateKey.generate(), command=command, sink=blocks.append)
+    assert blocks[0]["body"] == {"command": command}
+    blocks.clear()
+    start_run(Ed25519PrivateKey.generate(), sink=blocks.append)
+    assert "command" not in blocks[0]["body"]

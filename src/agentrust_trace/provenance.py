@@ -4,20 +4,20 @@ Implements ``spec/server-provenance-v1.md`` and ``spec/server-provenance-v2.md``
 A provenance record is a signed statement *about* an MCP server, not about an
 execution, so it is deliberately not a Trust Record and does not pretend to be one.
 
-The function that matters here is :func:`check_tool_catalog`. Everything else
-verifies that a document is internally consistent and signed by a key you already
-trust, which is table stakes; §5 step 5 of the specification is the step that
-catches a live attack, because it compares the record against the tools the
-server actually offered you rather than against itself. It is also the step an
-implementer skips first, so it is a separate, obvious call rather than a flag on
-another one.
+The live-server check is :func:`check_tool_catalog`; it compares the record against
+the tools the server actually offered. For ``tee-attested`` records,
+:func:`verify_record` also requires a caller-selected verifier to authenticate
+platform evidence and its binding to the provenance key. Every other kind remains
+a signed assertion by its publisher or observer.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 import rfc8785
@@ -65,7 +65,7 @@ _PUBLISHER_RE = re.compile(r"^(did:[a-z0-9]+:.+|spiffe://[^/]+/.+)\Z")
 
 
 class ProvenanceError(ValueError):
-    """A provenance record is malformed, unsigned, or signed by the wrong key."""
+    """A provenance record or its required verification evidence was refused."""
 
 
 def _as_object(value: Any, field: str) -> dict[str, Any]:
@@ -299,8 +299,8 @@ def _check_structure(
     if kind == "tee-attested":
         if attestation is None:
             raise ProvenanceError(
-                "kind='tee-attested' without attestation evidence is the claim without the "
-                "thing that backs it"
+                "kind='tee-attested' requires attestation metadata for comparison with "
+                "independently verified platform evidence"
             )
         # Same model TRACE v0.2 §3.1 `runtime` uses -- one shape, one place it's
         # checked. Rejects wrong types, missing fields, unknown platform, bad
@@ -313,21 +313,19 @@ def _check_structure(
             ) from exc
         # Shape-valid isn't the same as a hardware root. "software-only" is a
         # legitimate RuntimeInfo value elsewhere (an honestly non-attested Trust
-        # Record), but §1 defines tee-attested as attestation "from inside a TEE",
-        # and docs/platforms/index.md documents software-only as no hardware
-        # assurance at all -- so here it's still the claim without the backing,
-        # just shape-valid instead of null or malformed.
+        # Record), but §1 requires authenticated TEE evidence and
+        # docs/platforms/index.md documents software-only as no hardware
+        # assurance. A shape-valid software-only claim cannot qualify.
         if validated.platform == "software-only":
             raise ProvenanceError(
                 "kind='tee-attested' attestation names platform='software-only', which "
                 "TRACE v0.2 §3.1 and docs/platforms/index.md document as carrying no "
-                "hardware assurance -- the claim without the thing that backs it, in "
-                "shape-valid clothing"
+                "hardware assurance"
             )
     elif attestation is not None:
         raise ProvenanceError(
-            f"kind={kind!r} carries attestation evidence. Evidence that is present but "
-            "not claimed invites a consumer to read it as an attestation that was made."
+            f"kind={kind!r} carries attestation metadata. Metadata on a kind that does "
+            "not claim it invites a consumer to mistake it for verified platform evidence."
         )
     # Decided by value (spec/trace-v0.2.md §3.2.2, spec/server-provenance-v1.md §3, #485):
     # RFC 8785 writes 1760000000, 1760000000.0 and 1.76e9 as the same canonical bytes, so a
@@ -352,6 +350,69 @@ def _check_structure(
     return timestamp
 
 
+def _verify_tee_evidence(
+    attestation: dict[str, Any],
+    trusted_jwk: dict[str, Any],
+    trusted_thumbprint: str,
+    verification_time: float,
+    tee_verifier: Callable[[dict[str, Any], float], Any] | None,
+) -> None:
+    """Require an external verifier to authenticate and bind TEE evidence.
+
+    The record carries only a publisher-authored ``RuntimeInfo`` shape. The verifier is
+    caller-selected and obtains the quote or report, platform trust material, and reference
+    values from caller-controlled context. It is handed the trusted provenance key and the
+    verification time, never the signed ``attestation``: a verifier that could read the
+    claim could return it, and the comparison below would then check the claim against
+    itself. A successful report states which platform measurement it authenticated and
+    which provenance key that evidence binds; all three facts must match the signed record
+    and the caller's trusted key.
+    """
+    if tee_verifier is None:
+        raise ProvenanceError(
+            "kind='tee-attested' requires a caller-supplied tee_verifier. The attestation "
+            "object is publisher-asserted metadata until platform evidence is authenticated "
+            "and bound to the provenance signing key."
+        )
+
+    try:
+        report = tee_verifier(copy.deepcopy(trusted_jwk), verification_time)
+    except Exception as exc:
+        raise ProvenanceError(
+            "tee_verifier could not authenticate the platform evidence: "
+            f"it raised {type(exc).__name__}"
+        ) from exc
+
+    required = {"platform", "measurement", "provenance_key_thumbprint"}
+    if not isinstance(report, dict):
+        raise ProvenanceError(
+            "tee_verifier must return an object naming platform, measurement, and "
+            "provenance_key_thumbprint"
+        )
+    if set(report) != required:
+        raise ProvenanceError(
+            "tee_verifier must return exactly platform, measurement, and "
+            "provenance_key_thumbprint"
+        )
+
+    if report["platform"] != attestation["platform"]:
+        raise ProvenanceError(
+            "tee_verifier authenticated a different platform than the signed attestation"
+        )
+    if report["measurement"] != attestation["measurement"]:
+        raise ProvenanceError(
+            "tee_verifier extracted a different measurement than the signed attestation"
+        )
+
+    bound_thumbprint = report["provenance_key_thumbprint"]
+    if not isinstance(bound_thumbprint, str):
+        raise ProvenanceError("tee_verifier provenance_key_thumbprint must be a string")
+    if bound_thumbprint != trusted_thumbprint:
+        raise ProvenanceError(
+            "tee_verifier did not bind the authenticated evidence to the trusted provenance key"
+        )
+
+
 def build_record(
     *,
     kind: str,
@@ -367,8 +428,8 @@ def build_record(
 
     Raises rather than emitting a record that cannot mean anything: an identity
     with neither an artifact nor an endpoint identifies nothing, and a
-    ``tee-attested`` record without attestation evidence is the claim without the
-    thing that backs it.
+    ``tee-attested`` record without attestation metadata cannot be compared with
+    independently authenticated platform evidence.
     """
     if kind not in KINDS:
         raise ProvenanceError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
@@ -454,8 +515,11 @@ def verify_record(
     max_future_skew_seconds: int = 300,
     now: int | None = None,
     required_format: str | None = None,
+    tee_verifier: Callable[[dict[str, Any], float], Any] | None = None,
 ) -> RevocationCheck:
-    """Verify structure and signature. Raises :class:`ProvenanceError` on failure.
+    """Verify structure, signature, and required TEE evidence.
+
+    Raises :class:`ProvenanceError` on failure.
 
     ``now`` is an optional non-negative integer Unix timestamp for replaying a
     freshness decision. Booleans and other types are refused as configuration
@@ -468,6 +532,28 @@ def verify_record(
     *trusted_jwk* is required and is never taken from the record. Verifying a
     document against a key it supplies proves only that it is internally
     consistent, which is what a forged record is.
+
+    ``tee_verifier`` is required for ``kind='tee-attested'`` and is not invoked for
+    other kinds. It is selected by the caller and invoked once, after the signature and
+    trusted-key match succeed, as ``tee_verifier(provenance_key_jwk, verification_time)``.
+    ``provenance_key_jwk`` is a deep copy of *trusted_jwk*, the key ``cnf.jwk`` was
+    just matched to by thumbprint. ``verification_time`` is the time this call checks
+    freshness at: *now* when given, otherwise the host clock, exactly as for
+    ``issued_at``. The verifier is deliberately not given the signed ``attestation``
+    (``platform``, ``measurement``, ``nonce``, ``rim_uri``): those are the claim under
+    test, and a verifier that echoes them back would pass any forged record. It must
+    locate and authenticate platform evidence the relying party holds, outside this
+    record, and return exactly ``platform``, ``measurement`` and
+    ``provenance_key_thumbprint``. The first two must be the values extracted from that
+    evidence. ``provenance_key_thumbprint`` names the provenance key the evidence binds,
+    as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding, the value
+    :func:`agentrust_trace.sign.jwk_thumbprint` returns. Every value must match the
+    signed record and the caller-trusted key or verification fails.
+
+    The caller must choose the evidence source and supply the expected fresh
+    challenge nonce independently of the record. The verifier must check freshness
+    against that caller-controlled context. Taking the evidence location or the
+    expected nonce from the signed record can allow replay of prior evidence.
 
     ``revocation`` is consulted before the signature is checked, with exactly the
     semantics :func:`sign.verify_record` documents: a container of revoked
@@ -504,6 +590,8 @@ def verify_record(
             "string raises AttributeError, which is not the ProvenanceError this "
             "function documents and is not caught by a caller written against it."
         )
+    if tee_verifier is not None and not callable(tee_verifier):
+        raise ProvenanceError("tee_verifier must be callable or None")
 
     _check_format(record.get("format"), required_format)
     if record.get("kind") not in KINDS:
@@ -630,6 +718,19 @@ def verify_record(
         pub.verify(sig_bytes, body)
     except Exception as exc:  # cryptography raises InvalidSignature
         raise ProvenanceError(f"signature does not verify: {exc}") from exc
+
+    if record["kind"] == "tee-attested":
+        # Freeze the signed facts before invoking caller code. The callback may
+        # retain an alias to the original record; its mutations cannot change
+        # which platform and measurement this verification compares.
+        signed_attestation = copy.deepcopy(record["attestation"])
+        _verify_tee_evidence(
+            signed_attestation,
+            trusted_jwk,
+            trusted_thumbprint,
+            verification_time,
+            tee_verifier,
+        )
 
     if revocation is not None:
         return RevocationCheck(outcome="verified", evidence={"source": "store"})

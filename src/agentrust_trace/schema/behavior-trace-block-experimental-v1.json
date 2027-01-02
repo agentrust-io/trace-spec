@@ -433,6 +433,10 @@
         "manifest": {
           "$ref": "#/$defs/digest"
         },
+        "command": {
+          "description": "Commitment to the agent's command line, the JSON array of its arguments, as the wrapper started it.",
+          "$ref": "#/$defs/commitment"
+        },
         "ext": {
           "$ref": "#/$defs/ext"
         }

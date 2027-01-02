@@ -160,6 +160,7 @@ def test_signed_record_verifies_against_separately_retained_trusted_key(
     assert result.profile == "tag:agentrust-io.com,2026:trace-v0.2"
     assert result.accepted_profiles == ("tag:agentrust-io.com,2026:trace-v0.2",)
     assert result.trusted_key_thumbprint == jwk_thumbprint(inputs["trusted_key"])
+    assert result.trusted_key_source == "caller"
     assert result.revocation.outcome == "no_check_performed"
     assert result.platform_measurement.outcome == "not_attempted"
     assert all(row.outcome == "not_attempted" for row in result.citations.values())
@@ -240,6 +241,7 @@ def test_embedded_key_option_only_checks_self_consistency_not_issuer_identity(
             forged_by_wrong_issuer, inputs, key=None, allow_embedded_key=True
         )
     assert self_consistent.trusted_key_thumbprint == jwk_thumbprint(inputs["wrong_trusted_key"])
+    assert self_consistent.trusted_key_source == "record"
 
 
 def test_trusted_issuer_can_sign_invented_and_contradictory_execution_claims(

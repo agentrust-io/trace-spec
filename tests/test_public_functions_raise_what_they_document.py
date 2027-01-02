@@ -121,6 +121,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "edge.read_jsonl": edge.read_jsonl,
     "edge.identifier": edge.identifier,
     "edge.load_run_file": edge.load_run_file,
+    "edge.committer_for": edge.committer_for,
     "edge.open_edge": lambda v: edge.open_edge(v, "cmcp"),
     "contract.contract_digest": contract.contract_digest,
     "contract.sign_contract": lambda v: contract.sign_contract(v, _KEY),
@@ -253,12 +254,14 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
         ("pinned_keys", "max_blocks"),
     ),
     "edge.start_run": (
-        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None},
-        ("contract", "manifest", "sink", "clock"),
+        lambda: {"key": _KEY, "contract": None, "manifest": None, "sink": None, "clock": None,
+                 "ext": None, "command": None},
+        ("contract", "manifest", "sink", "clock", "ext", "command"),
     ),
     "edge.open_edge": (
-        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False},
-        ("edge", "sink", "clock"),
+        lambda: {"run": _RUN, "edge": "cmcp", "sink": _DISCARD, "clock": None, "timer": False,
+                 "ext": None},
+        ("edge", "sink", "clock", "ext"),
     ),
     "contract.sign_contract": (lambda: {"contract": {}, "key": _KEY}, ("key",)),
     "contract.verify_contract": (
@@ -360,9 +363,10 @@ KEYWORD_CALLS: dict[str, tuple[Callable[[], dict[str, Any]], tuple[str, ...]]] =
     "provenance.sign_record": (lambda: {"record": _PROVENANCE, "key": _KEY}, ("key",)),
     "provenance.verify_record": (
         lambda: {"record": _PROVENANCE_SIGNED, "trusted_jwk": _JWK, "revocation": None,
-                     "max_age_seconds": None, "max_future_skew_seconds": 300},
+                     "max_age_seconds": None, "max_future_skew_seconds": 300,
+                     "tee_verifier": None},
         ("trusted_jwk", "revocation", "max_age_seconds", "max_future_skew_seconds",
-         "now", "required_format"),
+         "now", "required_format", "tee_verifier"),
     ),
     "revocation.check_bundle": (
         lambda: {"bundle": _CTX["bundle"],
@@ -765,6 +769,7 @@ REACHES: dict[str, tuple[Any, str]] = {
     "edge.read_jsonl": (None, "ValueError"),
     "edge.identifier": (None, "ValueError"),
     "edge.load_run_file": (None, "ValueError"),
+    "edge.committer_for": (None, "ValueError"),
     "edge.open_edge": (None, "ValueError"),
     "contract.contract_digest": (float("nan"), "ValueError"),
     "contract.sign_contract": (None, "ValueError"),

@@ -65,7 +65,7 @@ A commitment is a hash in the record that a verifier can recompute from the orig
 
 Section 3.1.4 notes that a software-only record can carry two recomputable commitments, `runtime.measurement` and `transcript_digest`, over different objects. On a Bernstein record today:
 
-- `runtime.measurement` is all-zero. The value was chosen while the meaning of `measurement` under `software-only` was being settled, and it is left there deliberately until agentrust-io/trace-spec#242 settles it; the emitter records the choice in its own source. The reference SDK's adapters carry a non-zero software commitment in the same field, so the all-zero value is one reading of the field and not the field's definition.
+- `runtime.measurement` is all-zero. The value was chosen while the meaning of `measurement` under `software-only` was being settled, and the emitter records the choice in its own source. agentrust-io/trace-spec#242 has since settled it: [trust levels](../trust-levels.md) reserves the all-zero value for a producer that has no commitment to offer at all, and a Bernstein record carries `tool_transcript.hash`, so the all-zero value here departs from that guidance. The reference SDK's adapters carry a non-zero software commitment in the same field.
 - The journal commitment the record does carry is `tool_transcript.hash`, over the tool calls. The journal head itself is not on the record: a verifier that wants the whole chain reads the journal and recomputes it, which is the check described below.
 
 ## The reproducibility claim

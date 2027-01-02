@@ -29,6 +29,17 @@ MUTANTS: dict[str, tuple[str, str, str, str, list[str]]] = {
         "if not _validator().is_valid(contract):", "if not isinstance(contract, dict):",
         "if (!validateContract(contract)) {", "if (!isPlainObject(contract)) {",
         ["05-schema-unknown-member", "08-schema-limit-zero"]),
+    "contract edge keys not checked": (
+        '_pinned_index(contract["edge_keys"])', "pass",
+        "await pinnedIndex(contract.edge_keys);", "void 0;",
+        ["36-schema-edge-key-noncanonical", "37-schema-later-edge-key-noncanonical"]),
+    "only first key of each contract edge checked": (
+        '_pinned_index(contract["edge_keys"])',
+        '_pinned_index({edge: keys[:1] for edge, keys in contract["edge_keys"].items()})',
+        "await pinnedIndex(contract.edge_keys);",
+        "await pinnedIndex(Object.fromEntries(Object.entries(contract.edge_keys)"
+        ".map(([edge, keys]) => [edge, keys.slice(0, 1)])));",
+        ["37-schema-later-edge-key-noncanonical"]),
     "kid not compared": (
         'if contract["sig"]["kid"] != jwk_thumbprint(jwk):', "if False:",
         "if (c.sig.kid === kid) {", "if (true) {",

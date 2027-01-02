@@ -23,7 +23,7 @@ const VECTORS = readdirSync(DIR)
   .map((name) => ({ name, ...JSON.parse(readFileSync(join(DIR, name), "utf8")) }));
 
 test("all vectors were found", () => {
-  assert.equal(VECTORS.length, 35);
+  assert.equal(VECTORS.length, 37);
 });
 
 for (const v of VECTORS) {
@@ -44,7 +44,10 @@ test("verifyContract agrees with the contract half of each vector", async () => 
   for (const v of VECTORS) {
     const got = await verifyContract(v.contract, { trustedRequesters: v.trusted_requesters });
     const contractCodes = v.expected.codes.filter((c) => CONTRACT_CODES.includes(c));
-    assert.deepEqual(got.codes, contractCodes, v.name);
+    assert.deepEqual(got, {
+      classification: contractCodes.length > 0 ? "rejected" : "verified",
+      codes: contractCodes,
+    }, v.name);
   }
 });
 

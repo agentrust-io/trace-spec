@@ -31,7 +31,7 @@ def _load(path: pathlib.Path) -> dict[str, Any]:
 
 
 def test_all_vectors_were_found() -> None:
-    assert len(VECTORS) == 35
+    assert len(VECTORS) == 37
 
 
 @pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
@@ -41,6 +41,15 @@ def test_vector(path: pathlib.Path) -> None:
         v["blocks"], v["contract"], trusted_requesters=v["trusted_requesters"]
     )
     assert got == v["expected"]
+
+
+@pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
+def test_verify_contract_agrees_with_contract_half_of_vector(path: pathlib.Path) -> None:
+    v = _load(path)
+    codes = [code for code in v["expected"]["codes"] if code in CONTRACT_CODES]
+    assert verify_contract(v["contract"], trusted_requesters=v["trusted_requesters"]) == {
+        "classification": "rejected" if codes else "verified", "codes": codes,
+    }
 
 
 def test_every_contract_and_binding_code_has_a_vector() -> None:
@@ -80,6 +89,21 @@ def _contract(requester: Ed25519PrivateKey, edges: dict[str, Ed25519PrivateKey])
         "edge_keys": {edge: [key_to_jwk(key)] for edge, key in edges.items()},
         "tier": "quick",
     }
+
+
+@pytest.mark.parametrize("case", ["wrapper_only", "later_cmcp_key"])
+@pytest.mark.parametrize("verify_run", [False, True], ids=["contract", "contracted_run"])
+def test_malformed_pinned_edge_key_is_a_code(case: str, verify_run: bool) -> None:
+    requester = Ed25519PrivateKey.generate()
+    unsigned = _contract(requester, {"wrapper": requester, "cmcp": requester})
+    invalid = {"kty": "OKP", "crv": "Ed25519", "x": "_" * 43}
+    if case == "wrapper_only":
+        unsigned["edge_keys"]["wrapper"] = [invalid]
+    else:
+        unsigned["edge_keys"]["cmcp"].append(invalid)
+    signed = sign_contract(unsigned, requester)
+    result = verify_contracted_run([], signed) if verify_run else verify_contract(signed)
+    assert result == {"classification": "rejected", "codes": ["contract_schema_invalid"]}
 
 
 def test_a_run_started_under_a_signed_contract_verifies() -> None:

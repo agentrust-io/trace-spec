@@ -67,7 +67,7 @@ Blocks carry arguments only as keyed commitments. A verifier can compare a tool 
 
 ## 3. Verifying a run against its contract
 
-1. **The contract.** It must be valid under the schema and have an RFC 8785 form (`contract_schema_invalid`). `sig.kid` must be the thumbprint of `requester.key`, and the signature must verify with that key (`contract_signature_invalid`). If the verifier was given requester keys to trust, `requester.key` must be one of them (`requester_not_trusted`; an empty list trusts no one). A failure here ends verification: the edge keys come from the contract, and an unverified contract pins nothing.
+1. **The contract.** It must be valid under the schema have an RFC 8785 form, and pin only usable public Ed25519 keys (including canonical unpadded base64url encodings) (`contract_schema_invalid`). `sig.kid` must be the thumbprint of `requester.key`, and the signature must verify with that key (`contract_signature_invalid`). If the verifier was given requester keys to trust, `requester.key` must be one of them (`requester_not_trusted`; an empty list trusts no one). A failure here ends verification: the edge keys come from the contract, and an unverified contract pins nothing.
 2. **The run.** The blocks are verified as in `docs/rfcs/behavior-trace.md` section 4, with `edge_keys` as the pinned keys.
 3. **The binding.** Only if no block failed on its own and the run has its one valid `run_start`: that `run_start` must name the contract's digest (`contract_not_bound`), and, if the contract names a manifest, the same manifest (`manifest_mismatch`). A forged or missing `run_start` binds nothing, so it is not compared.
 
