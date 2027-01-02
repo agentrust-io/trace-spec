@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import time
+from collections import UserString
 from typing import get_args
 from unittest import mock
 
@@ -1290,7 +1291,9 @@ def test_tee_evidence_is_checked_when_a_revocation_store_is_supplied(
         (reports(nonce="0"), "must return exactly"),
         (reports(platform="amd-sev-snp"), "different platform"),
         (reports(measurement=OTHER_DIGEST), "different measurement"),
-        (reports(provenance_key_thumbprint=mock.ANY), "must be a string"),
+        (reports(platform=mock.ANY), "platform must be a string"),
+        (reports(measurement=mock.ANY), "measurement must be a string"),
+        (reports(provenance_key_thumbprint=mock.ANY), "thumbprint must be a string"),
         (reports(provenance_key_thumbprint="another-key"), "trusted provenance key"),
     ):
         with pytest.raises(ProvenanceError, match=message):
@@ -1382,7 +1385,12 @@ def test_non_callable_tee_verifier_is_rejected_as_invalid_configuration() -> Non
         ("measurement", OTHER_DIGEST, "different measurement"),
         ("provenance_key_thumbprint", "another-key", "trusted provenance key"),
         # Equal to every string, so the comparison alone would accept it.
-        ("provenance_key_thumbprint", mock.ANY, "must be a string"),
+        ("platform", mock.ANY, "platform must be a string"),
+        ("measurement", mock.ANY, "measurement must be a string"),
+        ("provenance_key_thumbprint", mock.ANY, "thumbprint must be a string"),
+        # Equal to the signed value, but not a string.
+        ("platform", UserString("intel-tdx"), "platform must be a string"),
+        ("measurement", UserString(DIGEST), "measurement must be a string"),
     ],
 )
 def test_tee_verifier_report_must_match_the_signed_claim_and_key(

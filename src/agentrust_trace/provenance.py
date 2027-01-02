@@ -396,11 +396,18 @@ def _verify_tee_evidence(
             "provenance_key_thumbprint"
         )
 
-    if report["platform"] != attestation["platform"]:
+    reported_platform = report["platform"]
+    if not isinstance(reported_platform, str):
+        raise ProvenanceError("tee_verifier platform must be a string")
+    if reported_platform != attestation["platform"]:
         raise ProvenanceError(
             "tee_verifier authenticated a different platform than the signed attestation"
         )
-    if report["measurement"] != attestation["measurement"]:
+
+    reported_measurement = report["measurement"]
+    if not isinstance(reported_measurement, str):
+        raise ProvenanceError("tee_verifier measurement must be a string")
+    if reported_measurement != attestation["measurement"]:
         raise ProvenanceError(
             "tee_verifier extracted a different measurement than the signed attestation"
         )
@@ -546,9 +553,9 @@ def verify_record(
     are the claim under test, and a verifier that echoes them back would pass any forged
     record. It must locate and authenticate platform evidence the relying party holds,
     outside this record, and return exactly ``platform``, ``measurement`` and
-    ``provenance_key_thumbprint``, or raise if it cannot. The first two must be the
-    values extracted from the quote or report that binds the key, or from the chain that
-    authenticates it. ``provenance_key_thumbprint`` names the provenance key the
+    ``provenance_key_thumbprint``, each a string, or raise if it cannot. The first two
+    must be the values extracted from the quote or report that binds the key, or from the
+    chain that authenticates it. ``provenance_key_thumbprint`` names the provenance key the
     evidence binds, as an RFC 7638 SHA-256 JWK thumbprint, base64url without padding,
     the value :func:`agentrust_trace.sign.jwk_thumbprint` returns. The verifier must
     establish that binding from the evidence, for example from a quote's report data,
